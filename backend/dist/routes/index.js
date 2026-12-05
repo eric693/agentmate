@@ -1,0 +1,108 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+const express_1 = require("express");
+const app_1 = require("../app");
+const auth_1 = require("../middleware/auth");
+const authController_1 = require("../controllers/authController");
+const userController_1 = require("../controllers/userController");
+const lineController_1 = require("../controllers/lineController");
+const listingController_1 = require("../controllers/listingController");
+const peopleController_1 = require("../controllers/peopleController");
+const pipelineController_1 = require("../controllers/pipelineController");
+const realPriceController_1 = require("../controllers/realPriceController");
+const prospectController_1 = require("../controllers/prospectController");
+const documentController_1 = require("../controllers/documentController");
+const overviewController_1 = require("../controllers/overviewController");
+const router = (0, express_1.Router)();
+// ── 帳號 ──
+router.post('/auth/register', authController_1.register);
+router.post('/auth/login', authController_1.login);
+router.get('/auth/me', auth_1.requireAuth, authController_1.me);
+router.put('/auth/me', auth_1.requireAuth, authController_1.updateMe);
+router.get('/users', auth_1.requireAuth, auth_1.requireAdmin, userController_1.listUsers);
+router.get('/users/modules', auth_1.requireAuth, auth_1.requireAdmin, userController_1.listModules);
+router.post('/users', auth_1.requireAuth, auth_1.requireAdmin, userController_1.createUser);
+router.put('/users/:id', auth_1.requireAuth, auth_1.requireAdmin, userController_1.updateUser);
+router.delete('/users/:id', auth_1.requireAuth, auth_1.requireAdmin, userController_1.deleteUser);
+// 店內成員名單（指派業務用，所有人可讀）
+router.get('/me/team', auth_1.requireAuth, async (req, res) => {
+    res.json(await app_1.prisma.user.findMany({
+        where: { OR: [{ id: req.userId }, { ownerId: req.userId }], active: true },
+        select: { id: true, name: true, role: true }, orderBy: { createdAt: 'asc' },
+    }));
+});
+// ── LINE（每人各自綁定）──
+router.post('/line/webhook', lineController_1.webhook);
+router.get('/line/binding', auth_1.requireAuth, lineController_1.getMyBinding);
+router.post('/line/binding/generate', auth_1.requireAuth, lineController_1.generateMyBindingCode);
+router.delete('/line/binding', auth_1.requireAuth, lineController_1.unbindMe);
+// ── 總覽／行事曆／報表／設定 ──
+router.get('/dashboard', auth_1.requireAuth, overviewController_1.dashboard);
+router.get('/calendar', auth_1.requireAuth, overviewController_1.calendar);
+router.get('/reports/performance', auth_1.requireAuth, overviewController_1.performance);
+router.get('/settings/store', auth_1.requireAuth, overviewController_1.getStore);
+router.put('/settings/store', auth_1.requireAuth, overviewController_1.updateStore);
+// ── 物件 ──
+router.get('/listings', auth_1.requireAuth, listingController_1.listListings);
+router.post('/listings', auth_1.requireAuth, listingController_1.createListing);
+router.post('/listings/photos', auth_1.requireAuth, listingController_1.uploadListingPhoto);
+router.get('/listings/:id', auth_1.requireAuth, listingController_1.getListing);
+router.put('/listings/:id', auth_1.requireAuth, listingController_1.updateListing);
+router.delete('/listings/:id', auth_1.requireAuth, listingController_1.deleteListing);
+router.post('/listings/:id/share', auth_1.requireAuth, listingController_1.regenerateShare);
+router.post('/listings/:id/key/out', auth_1.requireAuth, listingController_1.keyOut);
+router.post('/listings/:id/key/return', auth_1.requireAuth, listingController_1.keyReturn);
+router.get('/listings/:id/matches', auth_1.requireAuth, listingController_1.listingMatches);
+router.get('/listings/:id/realprice', auth_1.requireAuth, realPriceController_1.listingRealPrice);
+router.get('/listings/:id/photos.zip', auth_1.requireAuth, documentController_1.photosZip);
+router.get('/listings/:id/documents', auth_1.requireAuth, documentController_1.listDocuments);
+router.post('/listings/:id/documents', auth_1.requireAuth, documentController_1.uploadDocument);
+router.put('/listings/:id/documents/:docId', auth_1.requireAuth, documentController_1.updateDocument);
+router.get('/listings/:id/documents/:docId/file', auth_1.requireAuth, documentController_1.downloadDocument);
+router.delete('/listings/:id/documents/:docId', auth_1.requireAuth, documentController_1.deleteDocument);
+// ── 實價登錄 ──
+router.get('/realprice/status', auth_1.requireAuth, realPriceController_1.realPriceStatus);
+router.post('/realprice/import', auth_1.requireAuth, realPriceController_1.realPriceImport);
+router.get('/realprice/districts', auth_1.requireAuth, realPriceController_1.realPriceDistricts);
+router.get('/realprice/search', auth_1.requireAuth, realPriceController_1.realPriceSearch);
+// ── 開發紀錄 ──
+router.get('/prospects', auth_1.requireAuth, prospectController_1.listProspects);
+router.post('/prospects', auth_1.requireAuth, prospectController_1.createProspect);
+router.get('/prospects/:id', auth_1.requireAuth, prospectController_1.getProspect);
+router.put('/prospects/:id', auth_1.requireAuth, prospectController_1.updateProspect);
+router.delete('/prospects/:id', auth_1.requireAuth, prospectController_1.deleteProspect);
+router.post('/prospects/:id/logs', auth_1.requireAuth, prospectController_1.addProspectLog);
+router.put('/prospects/:id/logs/:lid', auth_1.requireAuth, prospectController_1.updateProspectLog);
+router.delete('/prospects/:id/logs/:lid', auth_1.requireAuth, prospectController_1.deleteProspectLog);
+router.post('/prospects/:id/convert', auth_1.requireAuth, prospectController_1.convertProspect);
+// ── 屋主 ──
+router.get('/owners', auth_1.requireAuth, peopleController_1.listOwners);
+router.post('/owners', auth_1.requireAuth, peopleController_1.createOwner);
+router.put('/owners/:id', auth_1.requireAuth, peopleController_1.updateOwner);
+router.delete('/owners/:id', auth_1.requireAuth, peopleController_1.deleteOwner);
+// ── 客戶 ──
+router.get('/clients', auth_1.requireAuth, peopleController_1.listClients);
+router.post('/clients', auth_1.requireAuth, peopleController_1.createClient);
+router.get('/clients/:id', auth_1.requireAuth, peopleController_1.getClient);
+router.put('/clients/:id', auth_1.requireAuth, peopleController_1.updateClient);
+router.delete('/clients/:id', auth_1.requireAuth, peopleController_1.deleteClient);
+router.post('/clients/:id/follow-ups', auth_1.requireAuth, peopleController_1.addFollowUp);
+router.put('/clients/:id/follow-ups/:fid', auth_1.requireAuth, peopleController_1.updateFollowUp);
+router.delete('/clients/:id/follow-ups/:fid', auth_1.requireAuth, peopleController_1.deleteFollowUp);
+router.get('/clients/:id/matches', auth_1.requireAuth, peopleController_1.clientMatches);
+// ── 帶看／出價／成交 ──
+router.get('/showings', auth_1.requireAuth, pipelineController_1.listShowings);
+router.post('/showings', auth_1.requireAuth, pipelineController_1.createShowing);
+router.put('/showings/:id', auth_1.requireAuth, pipelineController_1.updateShowing);
+router.delete('/showings/:id', auth_1.requireAuth, pipelineController_1.deleteShowing);
+router.get('/offers', auth_1.requireAuth, pipelineController_1.listOffers);
+router.post('/offers', auth_1.requireAuth, pipelineController_1.createOffer);
+router.put('/offers/:id', auth_1.requireAuth, pipelineController_1.updateOffer);
+router.delete('/offers/:id', auth_1.requireAuth, pipelineController_1.deleteOffer);
+router.get('/deals', auth_1.requireAuth, pipelineController_1.listDeals);
+router.post('/deals', auth_1.requireAuth, pipelineController_1.createDeal);
+router.put('/deals/:id', auth_1.requireAuth, pipelineController_1.updateDeal);
+router.delete('/deals/:id', auth_1.requireAuth, pipelineController_1.deleteDeal);
+// ── 公開：物件分享頁 ──
+router.get('/public/listings/:token', overviewController_1.publicListing);
+exports.default = router;

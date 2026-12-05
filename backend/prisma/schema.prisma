@@ -1,0 +1,492 @@
+// AgentMate 房仲管理系統
+// 一個店長帳號（ADMIN）= 一家店；業務（STAFF）掛在店長底下，共用店內資料。
+// 所有營運資料以 storeId（= 店長 user id）為範圍；agentId 是負責業務（可為店長本人）。
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN // 店長
+  STAFF // 業務
+}
+
+model User {
+  id              String    @id @default(cuid())
+  email           String    @unique // 登入帳號（可為 Email 或自訂帳號）
+  password        String
+  name            String
+  phone           String? // 顯示在物件分享頁
+  role            UserRole  @default(ADMIN)
+  ownerId         String? // STAFF：所屬店長 id
+  permissions     String[]  @default([])
+  active          Boolean   @default(true)
+  lastLoginAt     DateTime?
+  storeName       String? // 店名（店長填，顯示在分享頁）
+  realPriceCities String[]  @default([]) // 店長設定：要匯入實價登錄的縣市（空 = 依物件縣市）
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  owner User?  @relation("OwnerStaff", fields: [ownerId], references: [id], onDelete: Cascade)
+  staff User[] @relation("OwnerStaff")
+
+  lineBinding   LineBinding?
+  listingsAgent Listing[]         @relation("ListingAgent")
+  clientsAgent  Client[]          @relation("ClientAgent")
+  showings      Showing[]
+  followUps     FollowUp[]
+  prospects     Prospect[]        @relation("ProspectAgent")
+  prospectLogs  ProspectLog[]
+  documents     ListingDocument[]
+  offers        Offer[]
+  dealSplits    DealSplit[]
+  keyLogs       KeyLog[]
+}
+
+model LineBinding {
+  id                String    @id @default(cuid())
+  userId            String    @unique
+  lineUserId        String    @unique
+  displayName       String?
+  bindingCode       String?
+  bindingCodeExpiry DateTime?
+  boundAt           DateTime?
+  createdAt         DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// ── 屋主（委託人）──────────────────────────────────────────────
+model Owner {
+  id        String   @id @default(cuid())
+  storeId   String
+  name      String
+  phone     String
+  phone2    String?
+  lineId    String?
+  address   String?
+  note      String?
+  createdAt DateTime @default(now())
+
+  listings Listing[]
+
+  @@index([storeId])
+}
+
+enum DealType {
+  SALE // 售
+  RENT // 租
+}
+
+enum PropertyType {
+  APARTMENT // 公寓（無電梯）
+  MANSION // 華廈（7-10 樓有電梯）
+  BUILDING // 電梯大樓
+  TOWNHOUSE // 透天
+  SUITE // 套房
+  STORE // 店面
+  OFFICE // 辦公
+  FACTORY // 廠房／倉庫
+  LAND // 土地
+  PARKING // 車位
+}
+
+enum ListingStatus {
+  DEVELOPING // 開發中（還沒簽委託）
+  ACTIVE // 委託中（銷售中）
+  NEGOTIATING // 斡旋中
+  CLOSED // 已成交
+  WITHDRAWN // 下架／屋主收回
+  EXPIRED // 委託到期
+}
+
+enum MandateType {
+  EXCLUSIVE // 專任委託
+  GENERAL // 一般委託
+}
+
+enum KeyStatus {
+  NONE // 無鑰匙（約屋主開門）
+  IN_STORE // 鑰匙在店
+  OUT // 鑰匙借出中
+  CODE_LOCK // 密碼鎖
+}
+
+// ── 物件 ─────────────────────────────────────────────────────
+model Listing {
+  id            String        @id @default(cuid())
+  storeId       String
+  code          String // 物件編號（店內唯一，例：S0001 / R0001）
+  dealType      DealType      @default(SALE)
+  propertyType  PropertyType  @default(BUILDING)
+  status        ListingStatus @default(ACTIVE)
+  title         String // 案名
+  city          String // 縣市
+  district      String // 行政區
+  address       String // 完整地址（不公開）
+  addressPublic String? // 對外顯示地址（例：中山區南京東路二段）
+  community     String? // 社區名稱
+
+  price         Decimal? @db.Decimal(14, 2) // 售：總價（萬）；租：月租金（元）
+  floorPrice    Decimal? @db.Decimal(14, 2) // 底價（內部，不公開）
+  managementFee Int? // 管理費（元／月）
+
+  landPing     Decimal? @db.Decimal(10, 2) // 土地坪數
+  buildingPing Decimal? @db.Decimal(10, 2) // 建物登記坪數（權狀）
+  mainPing     Decimal? @db.Decimal(10, 2) // 主建物坪數
+  rooms        Int?
+  livingRooms  Int?
+  bathrooms    Int?
+  floor        String? // 所在樓層（可為 B1、3-4）
+  totalFloors  Int?
+  builtYear    Int? // 建築完成年（西元）
+  parking      String? // 車位說明（坡道平面、機械…）
+  orientation  String? // 座向
+  features     String[] @default([]) // 特色標籤（近捷運、有陽台…）
+  description  String?
+  photos       String[] @default([])
+
+  mandateType   MandateType?
+  mandateStart  DateTime?
+  mandateEnd    DateTime?
+  sellerFeeRate Decimal?     @db.Decimal(5, 2) // 賣方（出租方）服務費 %
+  buyerFeeRate  Decimal?     @db.Decimal(5, 2) // 買方（承租方）服務費 %
+
+  keyStatus KeyStatus @default(NONE)
+  keyNote   String? // 密碼、鑰匙編號、開門方式
+
+  publicToken String? @unique // 對外分享頁 /l/:token
+  published   Boolean @default(true) // 分享頁是否開放
+
+  ownerId   String?
+  agentId   String? // 開發業務（負責人）
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  owner     Owner?            @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  agent     User?             @relation("ListingAgent", fields: [agentId], references: [id], onDelete: SetNull)
+  showings  Showing[]
+  offers    Offer[]
+  deals     Deal[]
+  keyLogs   KeyLog[]
+  priceLogs PriceLog[]
+  documents ListingDocument[]
+  prospects Prospect[]
+
+  @@unique([storeId, code])
+  @@index([storeId, status])
+}
+
+// 調價紀錄（屋主降價等）
+model PriceLog {
+  id        String   @id @default(cuid())
+  listingId String
+  oldPrice  Decimal? @db.Decimal(14, 2)
+  newPrice  Decimal? @db.Decimal(14, 2)
+  byName    String?
+  createdAt DateTime @default(now())
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+}
+
+// 鑰匙借還
+model KeyLog {
+  id         String    @id @default(cuid())
+  listingId  String
+  userId     String?
+  purpose    String? // 帶看、量屋、友店借用…
+  borrower   String? // 非本店人員借用時填
+  outAt      DateTime  @default(now())
+  returnedAt DateTime?
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  user    User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+enum ClientGrade {
+  A // 積極，近期會買
+  B // 有需求，持續追蹤
+  C // 觀望
+}
+
+enum ClientStatus {
+  ACTIVE // 追蹤中
+  CLOSED // 已成交
+  LOST // 流失／暫停
+}
+
+// ── 客戶（買方／承租方）──────────────────────────────────────────
+model Client {
+  id       String       @id @default(cuid())
+  storeId  String
+  name     String
+  phone    String
+  lineId   String?
+  source   String? // 來店、來電、網路、介紹、舊客…
+  dealType DealType     @default(SALE) // 要買 or 要租
+  grade    ClientGrade  @default(B)
+  status   ClientStatus @default(ACTIVE)
+
+  // 需求條件
+  cities        String[]       @default([])
+  districts     String[]       @default([])
+  propertyTypes PropertyType[] @default([])
+  budgetMin     Decimal?       @db.Decimal(14, 2) // 售：萬；租：元
+  budgetMax     Decimal?       @db.Decimal(14, 2)
+  pingMin       Decimal?       @db.Decimal(10, 2)
+  pingMax       Decimal?       @db.Decimal(10, 2)
+  roomsMin      Int?
+  needParking   Boolean        @default(false)
+  maxAge        Int? // 屋齡上限（年）
+  requirement   String? // 其他需求（文字）
+
+  note           String?
+  agentId        String?
+  lastContactAt  DateTime?
+  nextFollowUpAt DateTime?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  agent     User?      @relation("ClientAgent", fields: [agentId], references: [id], onDelete: SetNull)
+  followUps FollowUp[]
+  showings  Showing[]
+  offers    Offer[]
+  deals     Deal[]
+
+  @@index([storeId, status])
+}
+
+// 客戶追蹤紀錄
+model FollowUp {
+  id        String    @id @default(cuid())
+  clientId  String
+  userId    String?
+  method    String? // 電話、LINE、見面
+  content   String
+  nextAt    DateTime? // 下次追蹤日
+  createdAt DateTime  @default(now())
+
+  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+enum ShowingStatus {
+  SCHEDULED // 已預約
+  DONE // 已帶看
+  CANCELLED // 取消
+  NO_SHOW // 客戶未到
+}
+
+// ── 帶看 ─────────────────────────────────────────────────────
+model Showing {
+  id          String        @id @default(cuid())
+  storeId     String
+  listingId   String
+  clientId    String
+  agentId     String?
+  scheduledAt DateTime
+  status      ShowingStatus @default(SCHEDULED)
+  interest    Int? // 1-5 客戶喜好度
+  feedback    String? // 看後回饋
+  remindedAt  DateTime? // 已發送帶看提醒
+  createdAt   DateTime      @default(now())
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  client  Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  agent   User?   @relation(fields: [agentId], references: [id], onDelete: SetNull)
+
+  @@index([storeId, scheduledAt])
+}
+
+enum OfferKind {
+  DEPOSIT // 斡旋金
+  OFFER // 要約書
+}
+
+enum OfferStatus {
+  PENDING // 斡旋中
+  ACCEPTED // 屋主同意（轉成交）
+  REJECTED // 屋主不同意
+  WITHDRAWN // 買方撤回
+  EXPIRED // 逾期
+}
+
+// ── 斡旋／要約 ─────────────────────────────────────────────────
+model Offer {
+  id           String      @id @default(cuid())
+  storeId      String
+  listingId    String
+  clientId     String
+  agentId      String?
+  kind         OfferKind   @default(DEPOSIT)
+  price        Decimal     @db.Decimal(14, 2) // 買方出價（售：萬；租：元）
+  deposit      Int? // 斡旋金（元）
+  counterPrice Decimal?    @db.Decimal(14, 2) // 屋主回價
+  validUntil   DateTime? // 斡旋有效期限
+  status       OfferStatus @default(PENDING)
+  note         String?
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  client  Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  agent   User?   @relation(fields: [agentId], references: [id], onDelete: SetNull)
+}
+
+enum DealStage {
+  SIGNED // 簽約
+  STAMPED // 用印
+  TAX_PAID // 完稅
+  HANDED_OVER // 交屋（結案）
+  CANCELLED // 解約
+}
+
+// ── 成交 ─────────────────────────────────────────────────────
+model Deal {
+  id         String    @id @default(cuid())
+  storeId    String
+  listingId  String
+  clientId   String?
+  dealType   DealType
+  price      Decimal   @db.Decimal(14, 2) // 成交價（售：萬；租：月租金元）
+  signedAt   DateTime
+  stage      DealStage @default(SIGNED)
+  stampedAt  DateTime?
+  taxPaidAt  DateTime?
+  handoverAt DateTime?
+  sellerFee  Int       @default(0) // 賣方（出租方）服務費（元）
+  buyerFee   Int       @default(0) // 買方（承租方）服務費（元）
+  note       String?
+  createdAt  DateTime  @default(now())
+
+  listing Listing     @relation(fields: [listingId], references: [id], onDelete: Restrict)
+  client  Client?     @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  splits  DealSplit[]
+
+  @@index([storeId, signedAt])
+}
+
+// 業績分配（開發／銷售各占幾 %）
+model DealSplit {
+  id      String  @id @default(cuid())
+  dealId  String
+  userId  String?
+  role    String // 開發、銷售、協助
+  percent Decimal @db.Decimal(5, 2)
+  amount  Int // 分到的服務費業績（元）
+
+  deal Deal  @relation(fields: [dealId], references: [id], onDelete: Cascade)
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+// 每日通知去重（委託到期、追蹤到期等）
+model NotifyLog {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  createdAt DateTime @default(now())
+}
+
+// ══ 合約文件（委託書、要約書、不動產說明書…）存在不公開的資料夾，只能登入後下載 ══
+model ListingDocument {
+  id           String   @id @default(cuid())
+  storeId      String
+  listingId    String
+  kind         String // 委託書、要約書、斡旋金收據、不動產說明書、買賣契約、租賃契約、其他
+  name         String // 原始檔名
+  path         String // private/docs 底下的檔名
+  size         Int
+  mime         String
+  note         String?
+  uploadedById String?
+  createdAt    DateTime @default(now())
+
+  listing    Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  uploadedBy User?   @relation(fields: [uploadedById], references: [id], onDelete: SetNull)
+
+  @@index([listingId])
+}
+
+// ══ 開發紀錄：還沒簽委託的潛在屋主／物件 ══
+enum ProspectStatus {
+  NEW // 新名單
+  CONTACTING // 聯繫中
+  VISITED // 已拜訪／看過屋
+  SIGNED // 已簽委託（轉成物件）
+  LOST // 放棄
+}
+
+model Prospect {
+  id            String         @id @default(cuid())
+  storeId       String
+  agentId       String?
+  ownerName     String
+  phone         String?
+  dealType      DealType       @default(SALE)
+  propertyType  PropertyType?
+  city          String?
+  district      String?
+  address       String?
+  community     String?
+  expectedPrice Decimal?       @db.Decimal(14, 2) // 屋主期望價（售：萬；租：元/月）
+  source        String? // 踩線、電話開發、轉介、網路、社區、舊客戶、其他
+  status        ProspectStatus @default(NEW)
+  nextAt        DateTime? // 下次追蹤
+  lastContactAt DateTime?
+  note          String?
+  listingId     String? // 簽委託後轉成的物件
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+
+  agent   User?         @relation("ProspectAgent", fields: [agentId], references: [id], onDelete: SetNull)
+  listing Listing?      @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  logs    ProspectLog[]
+
+  @@index([storeId, status])
+}
+
+model ProspectLog {
+  id         String    @id @default(cuid())
+  prospectId String
+  userId     String?
+  method     String?
+  content    String
+  nextAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  prospect Prospect @relation(fields: [prospectId], references: [id], onDelete: Cascade)
+  user     User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+}
+
+// ══ 實價登錄（內政部開放資料，全系統共用） ══
+model RealPrice {
+  id           String   @id // 內政部編號 + 種類（同一筆不重複匯入）
+  kind         DealType // SALE 買賣、RENT 租賃
+  city         String
+  district     String
+  address      String
+  road         String? // 路段（比對同路段用）
+  transDate    DateTime
+  buildingType String? // 建物型態（公寓、華廈、住宅大樓、透天厝、套房…）
+  mainUse      String?
+  floor        String?
+  totalFloors  Int?
+  builtYear    Int?
+  ping         Decimal? @db.Decimal(10, 2) // 建物移轉坪數（含車位）
+  rooms        Int?
+  halls        Int?
+  baths        Int?
+  totalPrice   BigInt // 總價（元）；租賃為月租總額
+  unitPrice    Int? // 單價（元／坪）
+  parkingPrice Int?
+  elevator     Boolean?
+  note         String?
+  season       String // 來源季別，例：114S3
+
+  @@index([city, district, kind, transDate])
+  @@index([road])
+}

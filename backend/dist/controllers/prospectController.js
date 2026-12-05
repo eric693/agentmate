@@ -1,0 +1,229 @@
+"use strict";
+var __importDefault = (this && this.__importDefault) || function (mod) {
+    return (mod && mod.__esModule) ? mod : { "default": mod };
+};
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.listProspects = listProspects;
+exports.getProspect = getProspect;
+exports.createProspect = createProspect;
+exports.updateProspect = updateProspect;
+exports.deleteProspect = deleteProspect;
+exports.addProspectLog = addProspectLog;
+exports.updateProspectLog = updateProspectLog;
+exports.deleteProspectLog = deleteProspectLog;
+exports.convertProspect = convertProspect;
+// 開發紀錄：還沒簽委託的潛在屋主／物件。簽約後一鍵轉成物件（含屋主資料）。
+const crypto_1 = __importDefault(require("crypto"));
+const client_1 = require("@prisma/client");
+const app_1 = require("../app");
+const domain_1 = require("../services/domain");
+const dates_1 = require("../utils/dates");
+const STATUSES = ['NEW', 'CONTACTING', 'VISITED', 'SIGNED', 'LOST'];
+const PROPERTY_TYPES = ['APARTMENT', 'MANSION', 'BUILDING', 'TOWNHOUSE', 'SUITE', 'STORE', 'OFFICE', 'FACTORY', 'LAND', 'PARKING'];
+const str = (v) => (v === undefined ? undefined : String(v ?? '').trim() || null);
+const dec = (v) => (v === undefined ? undefined : v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+const dt = (v) => (v === undefined ? undefined : v ? new Date(String(v)) : null);
+/** 業務只看自己的開發名單（有「可看全店客戶」權限或店長看全部） */
+function scope(req) {
+    const all = req.role === 'ADMIN' || (req.permissions ?? []).includes('clients_all');
+    return { storeId: req.userId, ...(all ? {} : { agentId: req.authUserId }) };
+}
+async function storeAgent(req, id) {
+    if (!id)
+        return null;
+    return app_1.prisma.user.findFirst({ where: { id: String(id), OR: [{ id: req.userId }, { ownerId: req.userId }] } });
+}
+function fields(b) {
+    return {
+        ownerName: b.ownerName === undefined ? undefined : String(b.ownerName).trim(),
+        phone: str(b.phone),
+        dealType: b.dealType === 'SALE' || b.dealType === 'RENT' ? b.dealType : undefined,
+        propertyType: b.propertyType === undefined ? undefined : PROPERTY_TYPES.includes(b.propertyType) ? b.propertyType : null,
+        city: str(b.city), district: str(b.district), address: str(b.address), community: str(b.community),
+        expectedPrice: dec(b.expectedPrice),
+        source: str(b.source),
+        status: STATUSES.includes(b.status) ? b.status : undefined,
+        nextAt: dt(b.nextAt),
+        note: str(b.note),
+    };
+}
+const include = {
+    agent: { select: { id: true, name: true } },
+    listing: { select: { id: true, code: true, title: true, status: true } },
+    _count: { select: { logs: true } },
+};
+async function listProspects(req, res) {
+    const q = req.query;
+    const where = { ...scope(req) };
+    if (q.status === 'open')
+        where.status = { in: ['NEW', 'CONTACTING', 'VISITED'] };
+    else if (q.status && STATUSES.includes(String(q.status)))
+        where.status = String(q.status);
+    if (q.source)
+        where.source = String(q.source);
+    if (q.dealType === 'SALE' || q.dealType === 'RENT')
+        where.dealType = q.dealType;
+    if (q.district)
+        where.district = String(q.district);
+    if (q.agentId)
+        where.agentId = q.agentId === 'me' ? req.authUserId : String(q.agentId);
+    if (q.due === '1')
+        where.nextAt = { lt: new Date((0, dates_1.startOfTodayTaipei)().getTime() + dates_1.DAY_MS) };
+    if (q.q) {
+        const s = String(q.q);
+        where.OR = [
+            { ownerName: { contains: s } }, { phone: { contains: s } }, { address: { contains: s } },
+            { community: { contains: s } }, { note: { contains: s } },
+        ];
+    }
+    res.json(await app_1.prisma.prospect.findMany({ where, include, orderBy: [{ nextAt: { sort: 'asc', nulls: 'last' } }, { updatedAt: 'desc' }], take: 500 }));
+}
+async function getProspect(req, res) {
+    const p = await app_1.prisma.prospect.findFirst({
+        where: { id: req.params.id, ...scope(req) },
+        include: { ...include, logs: { include: { user: { select: { name: true } } }, orderBy: { createdAt: 'desc' } } },
+    });
+    if (!p) {
+        res.status(404).json({ error: '找不到開發紀錄' });
+        return;
+    }
+    res.json(p);
+}
+async function createProspect(req, res) {
+    const f = fields(req.body);
+    if (!f.ownerName) {
+        res.status(400).json({ error: '請填寫屋主姓名（不知道全名可填「王先生」）' });
+        return;
+    }
+    const agent = (await storeAgent(req, req.body.agentId)) ?? { id: req.authUserId };
+    const p = await app_1.prisma.prospect.create({
+        data: { ...f, ownerName: f.ownerName, storeId: req.userId, agentId: agent.id, status: f.status ?? 'NEW' },
+        include,
+    });
+    res.status(201).json(p);
+}
+async function updateProspect(req, res) {
+    const cur = await app_1.prisma.prospect.findFirst({ where: { id: req.params.id, ...scope(req) } });
+    if (!cur) {
+        res.status(404).json({ error: '找不到開發紀錄' });
+        return;
+    }
+    const f = fields(req.body);
+    if (f.ownerName === '') {
+        res.status(400).json({ error: '請填寫屋主姓名' });
+        return;
+    }
+    const agent = req.body.agentId ? await storeAgent(req, req.body.agentId) : undefined;
+    if (agent === null) {
+        res.status(400).json({ error: '找不到這位業務' });
+        return;
+    }
+    res.json(await app_1.prisma.prospect.update({ where: { id: cur.id }, data: { ...f, agentId: agent?.id }, include }));
+}
+async function deleteProspect(req, res) {
+    const cur = await app_1.prisma.prospect.findFirst({ where: { id: req.params.id, ...scope(req) } });
+    if (!cur) {
+        res.status(404).json({ error: '找不到開發紀錄' });
+        return;
+    }
+    await app_1.prisma.prospect.delete({ where: { id: cur.id } });
+    res.json({ ok: true });
+}
+// ── 追蹤紀錄 ──
+async function addProspectLog(req, res) {
+    const cur = await app_1.prisma.prospect.findFirst({ where: { id: req.params.id, ...scope(req) } });
+    if (!cur) {
+        res.status(404).json({ error: '找不到開發紀錄' });
+        return;
+    }
+    const content = String(req.body.content ?? '').trim();
+    if (!content) {
+        res.status(400).json({ error: '請填寫內容' });
+        return;
+    }
+    const nextAt = req.body.nextAt ? new Date(req.body.nextAt) : null;
+    const status = STATUSES.includes(req.body.status) && req.body.status !== 'SIGNED' ? req.body.status : cur.status === 'NEW' ? 'CONTACTING' : undefined;
+    const [log] = await app_1.prisma.$transaction([
+        app_1.prisma.prospectLog.create({ data: { prospectId: cur.id, userId: req.authUserId, method: str(req.body.method), content, nextAt } }),
+        app_1.prisma.prospect.update({ where: { id: cur.id }, data: { lastContactAt: new Date(), nextAt, status } }),
+    ]);
+    res.status(201).json(log);
+}
+async function findLog(req) {
+    const cur = await app_1.prisma.prospect.findFirst({ where: { id: req.params.id, ...scope(req) } });
+    if (!cur)
+        return null;
+    const log = await app_1.prisma.prospectLog.findFirst({ where: { id: req.params.lid, prospectId: cur.id } });
+    if (!log || (req.role !== 'ADMIN' && log.userId !== req.authUserId))
+        return null;
+    return log;
+}
+async function updateProspectLog(req, res) {
+    const log = await findLog(req);
+    if (!log) {
+        res.status(404).json({ error: '找不到紀錄（只能修改自己寫的）' });
+        return;
+    }
+    const content = req.body.content === undefined ? undefined : String(req.body.content).trim();
+    if (content === '') {
+        res.status(400).json({ error: '請填寫內容' });
+        return;
+    }
+    res.json(await app_1.prisma.prospectLog.update({
+        where: { id: log.id },
+        data: { content, method: req.body.method === undefined ? undefined : str(req.body.method), nextAt: dt(req.body.nextAt) },
+    }));
+}
+async function deleteProspectLog(req, res) {
+    const log = await findLog(req);
+    if (!log) {
+        res.status(404).json({ error: '找不到紀錄（只能刪除自己寫的）' });
+        return;
+    }
+    await app_1.prisma.prospectLog.delete({ where: { id: log.id } });
+    res.json({ ok: true });
+}
+/** 簽到委託：建立（或沿用同電話的）屋主 + 物件（開發中），開發紀錄標為已簽 */
+async function convertProspect(req, res) {
+    const p = await app_1.prisma.prospect.findFirst({ where: { id: req.params.id, ...scope(req) } });
+    if (!p) {
+        res.status(404).json({ error: '找不到開發紀錄' });
+        return;
+    }
+    if (p.listingId) {
+        res.status(409).json({ error: '這筆已經轉成物件了', listingId: p.listingId });
+        return;
+    }
+    if (!p.city || !p.district || !p.address) {
+        res.status(400).json({ error: '轉成物件前，請先補上縣市、行政區與地址' });
+        return;
+    }
+    const owner = (p.phone && (await app_1.prisma.owner.findFirst({ where: { storeId: req.userId, phone: p.phone } })))
+        || (await app_1.prisma.owner.create({ data: { storeId: req.userId, name: p.ownerName, phone: p.phone ?? '', address: p.address, note: '由開發紀錄轉入' } }));
+    for (let i = 0; i < 3; i++) {
+        try {
+            const listing = await app_1.prisma.$transaction(async (tx) => {
+                const l = await tx.listing.create({
+                    data: {
+                        storeId: req.userId, code: await (0, domain_1.nextListingCode)(req.userId, p.dealType), dealType: p.dealType,
+                        propertyType: p.propertyType ?? 'BUILDING', status: 'DEVELOPING',
+                        title: p.community || `${p.district}${p.address.replace(/\s/g, '').replace(/^.{2,3}[市縣]/, '').replace(/^.{1,4}?[區鄉鎮市]/, '').replace(/\d.*$/, '')}`,
+                        city: p.city, district: p.district, address: p.address, community: p.community,
+                        price: p.expectedPrice, ownerId: owner.id, agentId: p.agentId ?? req.authUserId,
+                        publicToken: crypto_1.default.randomBytes(12).toString('base64url'), published: false,
+                        description: p.note,
+                    },
+                });
+                await tx.prospect.update({ where: { id: p.id }, data: { status: 'SIGNED', listingId: l.id } });
+                return l;
+            });
+            res.status(201).json({ listingId: listing.id, code: listing.code, ownerId: owner.id });
+            return;
+        }
+        catch (e) {
+            if (e instanceof client_1.Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && i < 2)
+                continue;
+            throw e;
+        }
+    }
+}

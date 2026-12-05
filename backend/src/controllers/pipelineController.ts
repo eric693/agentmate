@@ -1,0 +1,419 @@
+import { Response } from 'express';
+import { Prisma } from '@prisma/client';
+import { AuthRequest } from '../middleware/auth';
+import { prisma } from '../app';
+import { canSeeAllClients, feeLimit } from '../services/domain';
+
+const str = (v: unknown) => (v === undefined ? undefined : String(v ?? '').trim() || null);
+const dateOrNull = (v: unknown) => (v ? new Date(String(v)) : null);
+
+/** 看不到全店客戶的業務：只看自己負責、或自己客戶的資料 */
+function mineOnly(req: AuthRequest) {
+  return !canSeeAllClients(req.role, req.permissions);
+}
+
+async function visibleClient(req: AuthRequest, clientId: string) {
+  return prisma.client.findFirst({
+    where: { id: clientId, storeId: req.userId!, ...(mineOnly(req) ? { agentId: req.authUserId! } : {}) },
+  });
+}
+
+async function storeListing(req: AuthRequest, listingId: string) {
+  return prisma.listing.findFirst({ where: { id: listingId, storeId: req.userId! } });
+}
+
+async function storeAgent(req: AuthRequest, agentId: unknown) {
+  if (!agentId) return null;
+  return prisma.user.findFirst({ where: { id: String(agentId), OR: [{ id: req.userId! }, { ownerId: req.userId! }] } });
+}
+
+// ══ 帶看 ═════════════════════════════════════════════════════
+const showingInclude = {
+  listing: { select: { id: true, code: true, title: true, address: true, district: true, keyStatus: true, keyNote: true } },
+  client: { select: { id: true, name: true, phone: true } },
+  agent: { select: { id: true, name: true } },
+};
+
+/** 搜尋：物件編號／案名／地址、客戶姓名／電話 */
+function searchListingClient(s: string) {
+  return [
+    { listing: { code: { contains: s, mode: 'insensitive' as const } } },
+    { listing: { title: { contains: s, mode: 'insensitive' as const } } },
+    { listing: { address: { contains: s, mode: 'insensitive' as const } } },
+    { client: { name: { contains: s } } },
+    { client: { phone: { contains: s } } },
+  ];
+}
+
+export async function listShowings(req: AuthRequest, res: Response) {
+  const q = req.query;
+  const where: Prisma.ShowingWhereInput = { storeId: req.userId! };
+  if (q.from || q.to) where.scheduledAt = { gte: q.from ? new Date(String(q.from)) : undefined, lt: q.to ? new Date(String(q.to)) : undefined };
+  if (q.status) where.status = String(q.status) as any;
+  if (q.agentId) where.agentId = q.agentId === 'me' ? req.authUserId! : String(q.agentId);
+  const and: Prisma.ShowingWhereInput[] = [];
+  if (mineOnly(req)) and.push({ OR: [{ agentId: req.authUserId! }, { client: { agentId: req.authUserId! } }] });
+  if (q.q) and.push({ OR: searchListingClient(String(q.q)) });
+  if (and.length) where.AND = and;
+  res.json(await prisma.showing.findMany({ where, include: showingInclude, orderBy: { scheduledAt: 'asc' }, take: 1000 }));
+}
+
+export async function createShowing(req: AuthRequest, res: Response) {
+  const b = req.body;
+  const listing = await storeListing(req, String(b.listingId ?? ''));
+  const client = await visibleClient(req, String(b.clientId ?? ''));
+  if (!listing || !client) {
+    res.status(400).json({ error: '請選擇物件與客戶' });
+    return;
+  }
+  const scheduledAt = dateOrNull(b.scheduledAt);
+  if (!scheduledAt || isNaN(scheduledAt.getTime())) {
+    res.status(400).json({ error: '請填寫帶看時間' });
+    return;
+  }
+  const agent = (await storeAgent(req, b.agentId)) ?? { id: req.authUserId! };
+  const showing = await prisma.showing.create({
+    data: {
+      storeId: req.userId!, listingId: listing.id, clientId: client.id, agentId: agent.id, scheduledAt,
+      status: b.status === 'DONE' ? 'DONE' : 'SCHEDULED', interest: b.interest ? Math.min(5, Math.max(1, Number(b.interest))) : null,
+      feedback: str(b.feedback),
+    },
+    include: showingInclude,
+  });
+  res.status(201).json(showing);
+}
+
+export async function updateShowing(req: AuthRequest, res: Response) {
+  const cur = await prisma.showing.findFirst({
+    where: { id: req.params.id, storeId: req.userId!, ...(mineOnly(req) ? { OR: [{ agentId: req.authUserId! }, { client: { agentId: req.authUserId! } }] } : {}) },
+  });
+  if (!cur) {
+    res.status(404).json({ error: '找不到帶看紀錄' });
+    return;
+  }
+  const b = req.body;
+  const scheduledAt = b.scheduledAt ? new Date(b.scheduledAt) : undefined;
+  if (scheduledAt && isNaN(scheduledAt.getTime())) {
+    res.status(400).json({ error: '帶看時間格式不正確' });
+    return;
+  }
+  const listing = b.listingId ? await storeListing(req, String(b.listingId)) : undefined;
+  const client = b.clientId ? await visibleClient(req, String(b.clientId)) : undefined;
+  const agent = b.agentId ? await storeAgent(req, b.agentId) : undefined;
+  if (listing === null || client === null || agent === null) {
+    res.status(400).json({ error: '找不到選擇的物件、客戶或業務' });
+    return;
+  }
+  const showing = await prisma.showing.update({
+    where: { id: cur.id },
+    data: {
+      scheduledAt,
+      listingId: listing?.id, clientId: client?.id, agentId: agent?.id,
+      status: ['SCHEDULED', 'DONE', 'CANCELLED', 'NO_SHOW'].includes(b.status) ? b.status : undefined,
+      interest: b.interest === undefined ? undefined : b.interest ? Math.min(5, Math.max(1, Number(b.interest))) : null,
+      feedback: str(b.feedback),
+      ...(scheduledAt && scheduledAt.getTime() !== cur.scheduledAt.getTime() ? { remindedAt: null } : {}),
+    },
+    include: showingInclude,
+  });
+  // 帶看完成 → 算一次客戶聯繫
+  if (b.status === 'DONE') await prisma.client.update({ where: { id: cur.clientId }, data: { lastContactAt: new Date() } });
+  res.json(showing);
+}
+
+export async function deleteShowing(req: AuthRequest, res: Response) {
+  const cur = await prisma.showing.findFirst({
+    where: { id: req.params.id, storeId: req.userId!, ...(mineOnly(req) ? { agentId: req.authUserId! } : {}) },
+  });
+  if (!cur) {
+    res.status(404).json({ error: '找不到帶看紀錄' });
+    return;
+  }
+  await prisma.showing.delete({ where: { id: cur.id } });
+  res.json({ ok: true });
+}
+
+// ══ 出價 ═════════════════════════════════════════════════
+const offerInclude = {
+  listing: { select: { id: true, code: true, title: true, price: true, floorPrice: true, dealType: true, status: true } },
+  client: { select: { id: true, name: true, phone: true } },
+  agent: { select: { id: true, name: true } },
+};
+
+export async function listOffers(req: AuthRequest, res: Response) {
+  const where: Prisma.OfferWhereInput = { storeId: req.userId! };
+  const q = req.query;
+  if (q.status) where.status = String(q.status) as any;
+  if (q.kind === 'DEPOSIT' || q.kind === 'OFFER') where.kind = q.kind;
+  if (q.dealType === 'SALE' || q.dealType === 'RENT') where.listing = { dealType: q.dealType };
+  if (q.agentId) where.agentId = q.agentId === 'me' ? req.authUserId! : String(q.agentId);
+  const and: Prisma.OfferWhereInput[] = [];
+  if (mineOnly(req)) and.push({ OR: [{ agentId: req.authUserId! }, { client: { agentId: req.authUserId! } }] });
+  if (q.q) and.push({ OR: searchListingClient(String(q.q)) });
+  if (and.length) where.AND = and;
+  res.json(await prisma.offer.findMany({ where, include: offerInclude, orderBy: { createdAt: 'desc' }, take: 500 }));
+}
+
+export async function createOffer(req: AuthRequest, res: Response) {
+  const b = req.body;
+  const listing = await storeListing(req, String(b.listingId ?? ''));
+  const client = await visibleClient(req, String(b.clientId ?? ''));
+  if (!listing || !client) {
+    res.status(400).json({ error: '請選擇物件與客戶' });
+    return;
+  }
+  if (['CLOSED', 'WITHDRAWN'].includes(listing.status)) {
+    res.status(400).json({ error: '這個物件已成交或下架，不能再出價' });
+    return;
+  }
+  const price = Number(b.price);
+  if (!(price > 0)) {
+    res.status(400).json({ error: '請填寫出價' });
+    return;
+  }
+  const [offer] = await prisma.$transaction([
+    prisma.offer.create({
+      data: {
+        storeId: req.userId!, listingId: listing.id, clientId: client.id, agentId: req.authUserId!,
+        kind: b.kind === 'OFFER' ? 'OFFER' : 'DEPOSIT', price,
+        deposit: b.deposit ? Math.round(Number(b.deposit)) : null,
+        validUntil: dateOrNull(b.validUntil), note: str(b.note),
+      },
+      include: offerInclude,
+    }),
+    ...(listing.status === 'ACTIVE' ? [prisma.listing.update({ where: { id: listing.id }, data: { status: 'NEGOTIATING' } })] : []),
+  ]);
+  res.status(201).json(offer);
+}
+
+/** 沒有其他議價中的出價了 → 物件從「議價中」回到「委託中」 */
+async function releaseListingIfIdle(listingId: string) {
+  const pending = await prisma.offer.count({ where: { listingId, status: 'PENDING' } });
+  if (pending === 0) await prisma.listing.updateMany({ where: { id: listingId, status: 'NEGOTIATING' }, data: { status: 'ACTIVE' } });
+}
+
+export async function updateOffer(req: AuthRequest, res: Response) {
+  const cur = await prisma.offer.findFirst({
+    where: { id: req.params.id, storeId: req.userId!, ...(mineOnly(req) ? { OR: [{ agentId: req.authUserId! }, { client: { agentId: req.authUserId! } }] } : {}) },
+  });
+  if (!cur) {
+    res.status(404).json({ error: '找不到出價紀錄' });
+    return;
+  }
+  const b = req.body;
+  const agent = b.agentId ? await storeAgent(req, b.agentId) : undefined;
+  if (agent === null) {
+    res.status(400).json({ error: '找不到這位業務' });
+    return;
+  }
+  const offer = await prisma.offer.update({
+    where: { id: cur.id },
+    data: {
+      kind: b.kind === 'DEPOSIT' || b.kind === 'OFFER' ? b.kind : undefined,
+      agentId: agent?.id,
+      price: b.price !== undefined && Number(b.price) > 0 ? Number(b.price) : undefined,
+      counterPrice: b.counterPrice === undefined ? undefined : b.counterPrice ? Number(b.counterPrice) : null,
+      deposit: b.deposit === undefined ? undefined : b.deposit ? Math.round(Number(b.deposit)) : null,
+      validUntil: b.validUntil === undefined ? undefined : dateOrNull(b.validUntil),
+      status: ['PENDING', 'ACCEPTED', 'REJECTED', 'WITHDRAWN', 'EXPIRED'].includes(b.status) ? b.status : undefined,
+      note: str(b.note),
+    },
+    include: offerInclude,
+  });
+  if (['REJECTED', 'WITHDRAWN', 'EXPIRED'].includes(offer.status)) await releaseListingIfIdle(cur.listingId);
+  res.json(offer);
+}
+
+export async function deleteOffer(req: AuthRequest, res: Response) {
+  const cur = await prisma.offer.findFirst({ where: { id: req.params.id, storeId: req.userId!, ...(mineOnly(req) ? { agentId: req.authUserId! } : {}) } });
+  if (!cur) {
+    res.status(404).json({ error: '找不到出價紀錄' });
+    return;
+  }
+  await prisma.offer.delete({ where: { id: cur.id } });
+  await releaseListingIfIdle(cur.listingId);
+  res.json({ ok: true });
+}
+
+// ══ 成交 ═════════════════════════════════════════════════════
+const dealInclude = {
+  listing: { select: { id: true, code: true, title: true, district: true, dealType: true, agentId: true } },
+  client: { select: { id: true, name: true, phone: true } },
+  splits: { include: { user: { select: { id: true, name: true } } } },
+};
+
+type SplitIn = { userId: string; role: string; percent: number };
+
+async function buildSplits(req: AuthRequest, input: unknown, totalFee: number, fallbackAgents: string[]) {
+  let splits: SplitIn[] = Array.isArray(input)
+    ? input.map((s: any) => ({ userId: String(s.userId ?? ''), role: String(s.role ?? '銷售').slice(0, 10), percent: Number(s.percent) }))
+    : [];
+  if (splits.length === 0) {
+    const ids = [...new Set(fallbackAgents.filter(Boolean))];
+    splits = ids.length === 2
+      ? [{ userId: ids[0], role: '開發', percent: 50 }, { userId: ids[1], role: '銷售', percent: 50 }]
+      : [{ userId: ids[0] ?? req.authUserId!, role: '開發＋銷售', percent: 100 }];
+  }
+  for (const s of splits) {
+    if (!(await storeAgent(req, s.userId))) throw new Error('業績分配裡有找不到的業務');
+    if (!(s.percent > 0 && s.percent <= 100)) throw new Error('業績分配比例要介於 0～100');
+  }
+  const sum = splits.reduce((t, s) => t + s.percent, 0);
+  if (Math.abs(sum - 100) > 0.01) throw new Error(`業績分配加總要是 100%（目前 ${sum}%）`);
+  // 金額四捨五入後把誤差補給第一位，確保加總等於總服務費
+  const rows = splits.map((s) => ({ ...s, amount: Math.round((totalFee * s.percent) / 100) }));
+  rows[0].amount += totalFee - rows.reduce((t, r) => t + r.amount, 0);
+  return rows;
+}
+
+function scopeDeals(req: AuthRequest): Prisma.DealWhereInput {
+  return mineOnly(req)
+    ? { storeId: req.userId!, OR: [{ splits: { some: { userId: req.authUserId! } } }, { client: { agentId: req.authUserId! } }] }
+    : { storeId: req.userId! };
+}
+
+export async function listDeals(req: AuthRequest, res: Response) {
+  const q = req.query;
+  const where: Prisma.DealWhereInput = { ...scopeDeals(req) };
+  if (q.from || q.to) where.signedAt = { gte: q.from ? new Date(String(q.from)) : undefined, lt: q.to ? new Date(String(q.to)) : undefined };
+  if (q.stage) where.stage = String(q.stage) as any;
+  if (q.dealType === 'SALE' || q.dealType === 'RENT') where.dealType = q.dealType;
+  const and: Prisma.DealWhereInput[] = [];
+  if (q.agentId) and.push({ splits: { some: { userId: q.agentId === 'me' ? req.authUserId! : String(q.agentId) } } });
+  if (q.q) and.push({ OR: searchListingClient(String(q.q)) });
+  if (and.length) where.AND = [...((where.AND as Prisma.DealWhereInput[]) ?? []), ...and];
+  res.json(await prisma.deal.findMany({ where, include: dealInclude, orderBy: { signedAt: 'desc' }, take: 500 }));
+}
+
+export async function createDeal(req: AuthRequest, res: Response) {
+  const b = req.body;
+  const listing = await storeListing(req, String(b.listingId ?? ''));
+  if (!listing) {
+    res.status(400).json({ error: '請選擇物件' });
+    return;
+  }
+  const client = b.clientId ? await visibleClient(req, String(b.clientId)) : null;
+  if (b.clientId && !client) {
+    res.status(400).json({ error: '找不到客戶' });
+    return;
+  }
+  const price = Number(b.price);
+  const signedAt = dateOrNull(b.signedAt) ?? new Date();
+  if (!(price > 0)) {
+    res.status(400).json({ error: '請填寫成交價' });
+    return;
+  }
+  const sellerFee = Math.max(0, Math.round(Number(b.sellerFee) || 0));
+  const buyerFee = Math.max(0, Math.round(Number(b.buyerFee) || 0));
+  let splits;
+  try {
+    splits = await buildSplits(req, b.splits, sellerFee + buyerFee, [listing.agentId ?? '', client?.agentId ?? req.authUserId!]);
+  } catch (e: any) {
+    res.status(400).json({ error: e.message });
+    return;
+  }
+  const deal = await prisma.$transaction(async (tx) => {
+    const d = await tx.deal.create({
+      data: {
+        storeId: req.userId!, listingId: listing.id, clientId: client?.id ?? null, dealType: listing.dealType,
+        price, signedAt, sellerFee, buyerFee, note: str(b.note),
+        splits: { create: splits.map((s) => ({ userId: s.userId, role: s.role, percent: s.percent, amount: s.amount })) },
+      },
+      include: dealInclude,
+    });
+    await tx.listing.update({ where: { id: listing.id }, data: { status: 'CLOSED' } });
+    if (client) {
+      await tx.client.update({ where: { id: client.id }, data: { status: 'CLOSED' } });
+      await tx.offer.updateMany({ where: { listingId: listing.id, clientId: client.id, status: 'PENDING' }, data: { status: 'ACCEPTED' } });
+    }
+    await tx.offer.updateMany({ where: { listingId: listing.id, status: 'PENDING' }, data: { status: 'REJECTED', note: '物件已成交' } });
+    return d;
+  });
+  const limit = feeLimit(listing.dealType, price);
+  res.status(201).json({
+    ...deal,
+    warning: sellerFee + buyerFee > limit
+      ? `服務費合計 ${(sellerFee + buyerFee).toLocaleString()} 元，超過法定上限 ${limit.toLocaleString()} 元（${listing.dealType === 'SALE' ? '成交價 6%' : '一個半月租金'}），請再確認`
+      : null,
+  });
+}
+
+export async function updateDeal(req: AuthRequest, res: Response) {
+  const cur = await prisma.deal.findFirst({ where: { id: req.params.id, ...scopeDeals(req) }, include: { listing: true } });
+  if (!cur) {
+    res.status(404).json({ error: '找不到成交紀錄' });
+    return;
+  }
+  const b = req.body;
+  const stage = ['SIGNED', 'STAMPED', 'TAX_PAID', 'HANDED_OVER', 'CANCELLED'].includes(b.stage) ? b.stage : undefined;
+  const sellerFee = b.sellerFee !== undefined ? Math.max(0, Math.round(Number(b.sellerFee) || 0)) : cur.sellerFee;
+  const buyerFee = b.buyerFee !== undefined ? Math.max(0, Math.round(Number(b.buyerFee) || 0)) : cur.buyerFee;
+  const feeChanged = sellerFee !== cur.sellerFee || buyerFee !== cur.buyerFee;
+  let splits: Awaited<ReturnType<typeof buildSplits>> | undefined;
+  if (b.splits !== undefined || feeChanged) {
+    try {
+      const existing = b.splits ?? (await prisma.dealSplit.findMany({ where: { dealId: cur.id } })).map((s) => ({ userId: s.userId, role: s.role, percent: Number(s.percent) }));
+      splits = await buildSplits(req, existing, sellerFee + buyerFee, [cur.listing.agentId ?? '', req.authUserId!]);
+    } catch (e: any) {
+      res.status(400).json({ error: e.message });
+      return;
+    }
+  }
+  let clientId: string | null | undefined;
+  if (b.clientId !== undefined) {
+    if (!b.clientId) clientId = null;
+    else {
+      const c = await visibleClient(req, String(b.clientId));
+      if (!c) {
+        res.status(400).json({ error: '找不到這位客戶' });
+        return;
+      }
+      clientId = c.id;
+    }
+  }
+  const now = new Date();
+  const deal = await prisma.$transaction(async (tx) => {
+    if (splits) {
+      await tx.dealSplit.deleteMany({ where: { dealId: cur.id } });
+      await tx.dealSplit.createMany({ data: splits.map((s) => ({ dealId: cur.id, userId: s.userId, role: s.role, percent: s.percent, amount: s.amount })) });
+    }
+    const d = await tx.deal.update({
+      where: { id: cur.id },
+      data: {
+        price: b.price !== undefined && Number(b.price) > 0 ? Number(b.price) : undefined,
+        signedAt: b.signedAt ? new Date(b.signedAt) : undefined,
+        sellerFee, buyerFee,
+        clientId,
+        note: str(b.note),
+        stage,
+        ...(stage === 'STAMPED' && !cur.stampedAt ? { stampedAt: now } : {}),
+        ...(stage === 'TAX_PAID' && !cur.taxPaidAt ? { taxPaidAt: now } : {}),
+        ...(stage === 'HANDED_OVER' && !cur.handoverAt ? { handoverAt: now } : {}),
+      },
+      include: dealInclude,
+    });
+    // 解約：物件回到委託中、客戶回到追蹤中
+    if (stage === 'CANCELLED' && cur.stage !== 'CANCELLED') {
+      await tx.listing.update({ where: { id: cur.listingId }, data: { status: 'ACTIVE' } });
+      if (cur.clientId) await tx.client.update({ where: { id: cur.clientId }, data: { status: 'ACTIVE' } });
+    }
+    return d;
+  });
+  res.json(deal);
+}
+
+export async function deleteDeal(req: AuthRequest, res: Response) {
+  if (req.role !== 'ADMIN') {
+    res.status(403).json({ error: '成交紀錄只有店長可以刪除（業務請改成「解約」）' });
+    return;
+  }
+  const cur = await prisma.deal.findFirst({ where: { id: req.params.id, storeId: req.userId! } });
+  if (!cur) {
+    res.status(404).json({ error: '找不到成交紀錄' });
+    return;
+  }
+  await prisma.deal.delete({ where: { id: cur.id } });
+  const others = await prisma.deal.count({ where: { listingId: cur.listingId, stage: { not: 'CANCELLED' } } });
+  if (others === 0) await prisma.listing.updateMany({ where: { id: cur.listingId, status: 'CLOSED' }, data: { status: 'ACTIVE' } });
+  res.json({ ok: true });
+}

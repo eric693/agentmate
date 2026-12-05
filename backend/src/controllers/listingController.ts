@@ -1,0 +1,294 @@
+import crypto from 'crypto';
+import { Response } from 'express';
+import { Prisma } from '@prisma/client';
+import { AuthRequest } from '../middleware/auth';
+import { prisma } from '../app';
+import { config } from '../config';
+import { saveBase64Image } from '../services/uploadService';
+import { matchScore, nextListingCode, canSeeAllClients } from '../services/domain';
+
+const DEAL_TYPES = ['SALE', 'RENT'];
+const PROPERTY_TYPES = ['APARTMENT', 'MANSION', 'BUILDING', 'TOWNHOUSE', 'SUITE', 'STORE', 'OFFICE', 'FACTORY', 'LAND', 'PARKING'];
+const STATUSES = ['DEVELOPING', 'ACTIVE', 'NEGOTIATING', 'CLOSED', 'WITHDRAWN', 'EXPIRED'];
+const KEY_STATUSES = ['NONE', 'IN_STORE', 'OUT', 'CODE_LOCK'];
+
+const str = (v: unknown) => (v === undefined ? undefined : String(v ?? '').trim() || null);
+const dec = (v: unknown) => (v === undefined ? undefined : v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
+const int = (v: unknown) => (v === undefined ? undefined : v === null || v === '' ? null : Number.isFinite(Number(v)) ? Math.round(Number(v)) : null);
+const date = (v: unknown) => (v === undefined ? undefined : v ? new Date(String(v)) : null);
+const oneOf = <T extends string>(v: unknown, list: string[]) => (v === undefined ? undefined : list.includes(String(v)) ? (String(v) as T) : undefined);
+
+/** 把表單資料轉成 Prisma 欄位（undefined = 不更新） */
+function fields(b: any) {
+  return {
+    dealType: oneOf<'SALE' | 'RENT'>(b.dealType, DEAL_TYPES),
+    propertyType: oneOf<any>(b.propertyType, PROPERTY_TYPES),
+    status: oneOf<any>(b.status, STATUSES),
+    title: b.title === undefined ? undefined : String(b.title).trim(),
+    city: b.city === undefined ? undefined : String(b.city).trim(),
+    district: b.district === undefined ? undefined : String(b.district).trim(),
+    address: b.address === undefined ? undefined : String(b.address).trim(),
+    addressPublic: str(b.addressPublic),
+    community: str(b.community),
+    price: dec(b.price),
+    floorPrice: dec(b.floorPrice),
+    managementFee: int(b.managementFee),
+    landPing: dec(b.landPing),
+    buildingPing: dec(b.buildingPing),
+    mainPing: dec(b.mainPing),
+    rooms: int(b.rooms),
+    livingRooms: int(b.livingRooms),
+    bathrooms: int(b.bathrooms),
+    floor: str(b.floor),
+    totalFloors: int(b.totalFloors),
+    builtYear: int(b.builtYear),
+    parking: str(b.parking),
+    orientation: str(b.orientation),
+    features: Array.isArray(b.features) ? b.features.map((f: unknown) => String(f).trim()).filter(Boolean).slice(0, 20) : undefined,
+    description: str(b.description),
+    mandateType: b.mandateType === undefined ? undefined : b.mandateType === 'EXCLUSIVE' || b.mandateType === 'GENERAL' ? b.mandateType : null,
+    mandateStart: date(b.mandateStart),
+    mandateEnd: date(b.mandateEnd),
+    sellerFeeRate: dec(b.sellerFeeRate),
+    buyerFeeRate: dec(b.buyerFeeRate),
+    keyStatus: oneOf<any>(b.keyStatus, KEY_STATUSES),
+    keyNote: str(b.keyNote),
+    published: typeof b.published === 'boolean' ? b.published : undefined,
+  };
+}
+
+/** 照片：保留既有網址（必須是本系統上傳的），新的 data URL 存檔 */
+function savePhotos(input: unknown): string[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  return input.slice(0, 30).map((p) => {
+    const s = String(p);
+    if (s.startsWith('/uploads/listings/')) return s;
+    if (s.startsWith('data:image/')) return saveBase64Image(s, 'listings');
+    return null;
+  }).filter((p): p is string => Boolean(p));
+}
+
+async function validRefs(storeId: string, ownerId: unknown, agentId: unknown) {
+  if (ownerId && !(await prisma.owner.findFirst({ where: { id: String(ownerId), storeId } }))) return '找不到屋主';
+  if (agentId && !(await prisma.user.findFirst({ where: { id: String(agentId), OR: [{ id: storeId }, { ownerId: storeId }] } }))) return '找不到業務';
+  return null;
+}
+
+const listInclude = {
+  owner: { select: { id: true, name: true, phone: true } },
+  agent: { select: { id: true, name: true } },
+  _count: { select: { showings: true, offers: { where: { status: 'PENDING' as const } } } },
+  documents: { select: { kind: true } },
+};
+
+export async function listListings(req: AuthRequest, res: Response) {
+  const q = req.query;
+  const where: Prisma.ListingWhereInput = { storeId: req.userId! };
+  if (q.status && STATUSES.includes(String(q.status))) where.status = String(q.status) as any;
+  else if (q.status === 'open') where.status = { in: ['DEVELOPING', 'ACTIVE', 'NEGOTIATING'] };
+  if (q.dealType && DEAL_TYPES.includes(String(q.dealType))) where.dealType = String(q.dealType) as any;
+  if (q.propertyType && PROPERTY_TYPES.includes(String(q.propertyType))) where.propertyType = String(q.propertyType) as any;
+  if (q.agentId) where.agentId = q.agentId === 'me' ? req.authUserId! : String(q.agentId);
+  if (q.district) where.district = String(q.district);
+  if (q.priceMin || q.priceMax) where.price = { gte: q.priceMin ? Number(q.priceMin) : undefined, lte: q.priceMax ? Number(q.priceMax) : undefined };
+  if (q.q) {
+    const s = String(q.q);
+    where.OR = [
+      { title: { contains: s, mode: 'insensitive' } }, { code: { contains: s, mode: 'insensitive' } },
+      { address: { contains: s, mode: 'insensitive' } }, { community: { contains: s, mode: 'insensitive' } },
+      { owner: { name: { contains: s } } }, { owner: { phone: { contains: s } } },
+    ];
+  }
+  const listings = await prisma.listing.findMany({ where, include: listInclude, orderBy: { updatedAt: 'desc' }, take: 500 });
+  res.json(listings);
+}
+
+export async function getListing(req: AuthRequest, res: Response) {
+  const l = await prisma.listing.findFirst({
+    where: { id: req.params.id, storeId: req.userId! },
+    include: {
+      owner: true,
+      agent: { select: { id: true, name: true, phone: true } },
+      showings: { include: { client: { select: { id: true, name: true, phone: true } }, agent: { select: { name: true } } }, orderBy: { scheduledAt: 'desc' } },
+      offers: { include: { client: { select: { id: true, name: true } }, agent: { select: { name: true } } }, orderBy: { createdAt: 'desc' } },
+      deals: { include: { client: { select: { id: true, name: true } } }, orderBy: { signedAt: 'desc' } },
+      keyLogs: { include: { user: { select: { name: true } } }, orderBy: { outAt: 'desc' }, take: 30 },
+      priceLogs: { orderBy: { createdAt: 'desc' } },
+      documents: { select: { kind: true } },
+    },
+  });
+  if (!l) {
+    res.status(404).json({ error: '找不到物件' });
+    return;
+  }
+  res.json({ ...l, shareUrl: l.publicToken ? `${config.appUrl}/l/${l.publicToken}` : null });
+}
+
+export async function createListing(req: AuthRequest, res: Response) {
+  const b = req.body;
+  const f = fields(b);
+  if (!f.title || !f.city || !f.district || !f.address) {
+    res.status(400).json({ error: '請填寫案名、縣市、行政區與地址' });
+    return;
+  }
+  const refErr = await validRefs(req.userId!, b.ownerId, b.agentId);
+  if (refErr) {
+    res.status(400).json({ error: refErr });
+    return;
+  }
+  const dealType = f.dealType ?? 'SALE';
+  // 編號可能同時被兩個人搶到，撞號就重試
+  for (let i = 0; i < 3; i++) {
+    try {
+      const listing = await prisma.listing.create({
+        data: {
+          ...(f as any),
+          dealType,
+          title: f.title,
+          city: f.city,
+          district: f.district,
+          address: f.address,
+          photos: savePhotos(b.photos) ?? [],
+          storeId: req.userId!,
+          code: await nextListingCode(req.userId!, dealType),
+          ownerId: b.ownerId || null,
+          agentId: b.agentId || req.authUserId!,
+          publicToken: crypto.randomBytes(12).toString('base64url'),
+        },
+        include: listInclude,
+      });
+      res.status(201).json(listing);
+      return;
+    } catch (e) {
+      if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002' && i < 2) continue;
+      throw e;
+    }
+  }
+}
+
+export async function updateListing(req: AuthRequest, res: Response) {
+  const cur = await prisma.listing.findFirst({ where: { id: req.params.id, storeId: req.userId! } });
+  if (!cur) {
+    res.status(404).json({ error: '找不到物件' });
+    return;
+  }
+  const b = req.body;
+  const refErr = await validRefs(req.userId!, b.ownerId, b.agentId);
+  if (refErr) {
+    res.status(400).json({ error: refErr });
+    return;
+  }
+  const f = fields(b);
+  if (f.title === '' || f.city === '' || f.district === '' || f.address === '') {
+    res.status(400).json({ error: '案名、縣市、行政區與地址不能空白' });
+    return;
+  }
+  const priceChanged = f.price !== undefined && Number(cur.price ?? NaN) !== Number(f.price ?? NaN);
+  const me = priceChanged ? await prisma.user.findUnique({ where: { id: req.authUserId! }, select: { name: true } }) : null;
+  const listing = await prisma.listing.update({
+    where: { id: cur.id },
+    data: {
+      ...(f as any),
+      photos: savePhotos(b.photos),
+      ownerId: b.ownerId === undefined ? undefined : b.ownerId || null,
+      agentId: b.agentId === undefined ? undefined : b.agentId || null,
+      ...(priceChanged ? { priceLogs: { create: { oldPrice: cur.price, newPrice: f.price, byName: me?.name } } } : {}),
+    },
+    include: listInclude,
+  });
+  res.json(listing);
+}
+
+export async function deleteListing(req: AuthRequest, res: Response) {
+  const cur = await prisma.listing.findFirst({ where: { id: req.params.id, storeId: req.userId! }, include: { _count: { select: { deals: true } } } });
+  if (!cur) {
+    res.status(404).json({ error: '找不到物件' });
+    return;
+  }
+  if (cur._count.deals > 0) {
+    res.status(409).json({ error: '這個物件有成交紀錄，不能刪除（可改成「下架」）' });
+    return;
+  }
+  await prisma.listing.delete({ where: { id: cur.id } });
+  res.json({ ok: true });
+}
+
+/** 重新產生分享連結（舊連結失效） */
+export async function regenerateShare(req: AuthRequest, res: Response) {
+  const cur = await prisma.listing.findFirst({ where: { id: req.params.id, storeId: req.userId! } });
+  if (!cur) {
+    res.status(404).json({ error: '找不到物件' });
+    return;
+  }
+  const token = crypto.randomBytes(12).toString('base64url');
+  await prisma.listing.update({ where: { id: cur.id }, data: { publicToken: token } });
+  res.json({ shareUrl: `${config.appUrl}/l/${token}` });
+}
+
+// ── 鑰匙借還 ──
+export async function keyOut(req: AuthRequest, res: Response) {
+  const cur = await prisma.listing.findFirst({ where: { id: req.params.id, storeId: req.userId! } });
+  if (!cur) {
+    res.status(404).json({ error: '找不到物件' });
+    return;
+  }
+  const open = await prisma.keyLog.findFirst({ where: { listingId: cur.id, returnedAt: null } });
+  if (open) {
+    res.status(409).json({ error: '鑰匙還沒歸還，請先登記歸還' });
+    return;
+  }
+  await prisma.$transaction([
+    prisma.keyLog.create({ data: { listingId: cur.id, userId: req.authUserId!, purpose: str(req.body.purpose), borrower: str(req.body.borrower) } }),
+    prisma.listing.update({ where: { id: cur.id }, data: { keyStatus: 'OUT' } }),
+  ]);
+  res.json({ ok: true });
+}
+
+export async function keyReturn(req: AuthRequest, res: Response) {
+  const cur = await prisma.listing.findFirst({ where: { id: req.params.id, storeId: req.userId! } });
+  if (!cur) {
+    res.status(404).json({ error: '找不到物件' });
+    return;
+  }
+  const open = await prisma.keyLog.findFirst({ where: { listingId: cur.id, returnedAt: null } });
+  await prisma.$transaction([
+    ...(open ? [prisma.keyLog.update({ where: { id: open.id }, data: { returnedAt: new Date() } })] : []),
+    prisma.listing.update({ where: { id: cur.id }, data: { keyStatus: 'IN_STORE' } }),
+  ]);
+  res.json({ ok: true });
+}
+
+/** 這個物件適合推給哪些客戶 */
+export async function listingMatches(req: AuthRequest, res: Response) {
+  const l = await prisma.listing.findFirst({ where: { id: req.params.id, storeId: req.userId! } });
+  if (!l) {
+    res.status(404).json({ error: '找不到物件' });
+    return;
+  }
+  const clients = await prisma.client.findMany({
+    where: {
+      storeId: req.userId!,
+      status: 'ACTIVE',
+      dealType: l.dealType,
+      ...(canSeeAllClients(req.role, req.permissions) ? {} : { agentId: req.authUserId! }),
+    },
+    include: { agent: { select: { name: true } } },
+  });
+  const out = clients
+    .map((c) => ({ c, m: matchScore(l, c) }))
+    .filter((x) => x.m && x.m.score >= 50)
+    .sort((a, b) => b.m!.score - a.m!.score || a.c.grade.localeCompare(b.c.grade))
+    .slice(0, 50)
+    .map(({ c, m }) => ({ id: c.id, name: c.name, phone: c.phone, grade: c.grade, agentName: c.agent?.name ?? null, ...m! }));
+  res.json(out);
+}
+
+/** 單張照片上傳：表單選照片時就逐張上傳，儲存物件時只送網址（避免一次送幾十張超過大小上限） */
+export async function uploadListingPhoto(req: AuthRequest, res: Response) {
+  const url = saveBase64Image(String(req.body?.data ?? ''), 'listings');
+  if (!url) {
+    res.status(400).json({ error: '照片格式不支援或超過 8MB（請用 JPG、PNG、WebP）' });
+    return;
+  }
+  res.status(201).json({ url });
+}

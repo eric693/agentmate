@@ -1,0 +1,107 @@
+import { useState } from 'react';
+import api from '../api/client';
+import { Client } from '../types';
+import { CITIES, CLIENT_SOURCES, PROPERTY_TYPES, toDateInput } from '../lib/labels';
+import { AgentSelect, Chips, Field, Modal } from './ui';
+import { useAuth } from '../context/AuthContext';
+import { can } from '../lib/permissions';
+
+export default function ClientForm({ client, onClose, onSaved }: { client?: Client | null; onClose: () => void; onSaved: (c: Client) => void }) {
+  const { user } = useAuth();
+  const [f, setF] = useState<Record<string, any>>({
+    name: client?.name ?? '', phone: client?.phone ?? '', lineId: client?.lineId ?? '', source: client?.source ?? '來電',
+    dealType: client?.dealType ?? 'SALE', grade: client?.grade ?? 'B', status: client?.status ?? 'ACTIVE',
+    cities: client?.cities ?? [], districts: (client?.districts ?? []).join('、'), propertyTypes: client?.propertyTypes ?? [],
+    budgetMin: client?.budgetMin ?? '', budgetMax: client?.budgetMax ?? '', pingMin: client?.pingMin ?? '', pingMax: client?.pingMax ?? '',
+    roomsMin: client?.roomsMin ?? '', needParking: client?.needParking ?? false, maxAge: client?.maxAge ?? '',
+    requirement: client?.requirement ?? '', note: client?.note ?? '',
+    nextFollowUpAt: toDateInput(client?.nextFollowUpAt ?? (client ? null : new Date(Date.now() + 2 * 86400000))),
+    agentId: client?.agentId ?? user?.id ?? '',
+  });
+  const [err, setErr] = useState('');
+  const [dup, setDup] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const set = (k: string, v: unknown) => setF((p) => ({ ...p, [k]: v }));
+  const unit = f.dealType === 'SALE' ? '萬' : '元/月';
+
+  async function save(e: React.FormEvent) {
+    e.preventDefault();
+    setErr('');
+    setSaving(true);
+    try {
+      const body = {
+        ...f,
+        districts: String(f.districts).split(/[、,，\s]+/).map((s: string) => s.trim()).filter(Boolean),
+        nextFollowUpAt: f.nextFollowUpAt ? new Date(`${f.nextFollowUpAt}T09:00:00`).toISOString() : null,
+        allowDuplicate: dup,
+      };
+      const { data } = client ? await api.put(`/clients/${client.id}`, body) : await api.post('/clients', body);
+      onSaved(data);
+    } catch (e: any) {
+      setErr(e.response?.data?.error ?? '儲存失敗');
+      if (e.response?.status === 409) setDup(true);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Modal title={client ? `編輯客戶 ${client.name}` : '新增客戶'} onClose={onClose} wide>
+      <form onSubmit={save} className="space-y-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <Field label="姓名 *"><input className="input" value={f.name} onChange={(e) => set('name', e.target.value)} required /></Field>
+          <Field label="電話 *"><input className="input" value={f.phone} onChange={(e) => set('phone', e.target.value)} required /></Field>
+          <Field label="LINE ID"><input className="input" value={f.lineId} onChange={(e) => set('lineId', e.target.value)} /></Field>
+          <Field label="來源">
+            <select className="input" value={f.source} onChange={(e) => set('source', e.target.value)}>{CLIENT_SOURCES.map((s) => <option key={s}>{s}</option>)}</select>
+          </Field>
+          <Field label="需求">
+            <select className="input" value={f.dealType} onChange={(e) => set('dealType', e.target.value)}><option value="SALE">買屋</option><option value="RENT">租屋</option></select>
+          </Field>
+          <Field label="等級">
+            <select className="input" value={f.grade} onChange={(e) => set('grade', e.target.value)}>
+              <option value="A">A 積極，近期會買</option><option value="B">B 有需求，持續追蹤</option><option value="C">C 觀望</option>
+            </select>
+          </Field>
+          {client && (
+            <Field label="狀態">
+              <select className="input" value={f.status} onChange={(e) => set('status', e.target.value)}>
+                <option value="ACTIVE">追蹤中</option><option value="CLOSED">已成交</option><option value="LOST">流失／暫停</option>
+              </select>
+            </Field>
+          )}
+          {can(user, 'clients_all') && <Field label="負責業務"><AgentSelect value={f.agentId} onChange={(v) => set('agentId', v)} /></Field>}
+        </div>
+
+        <div className="bg-warm rounded-xl p-3 space-y-3">
+          <div className="text-sm font-semibold text-gray-700">需求條件（系統用來自動配對物件）</div>
+          <Field label="縣市（不選＝不限）"><Chips options={CITIES.slice(0, 16).map((c) => [c, c])} value={f.cities} onChange={(v) => set('cities', v)} /></Field>
+          <Field label="行政區（用頓號分隔，空白＝不限）"><input className="input" placeholder="中山區、松山區" value={f.districts} onChange={(e) => set('districts', e.target.value)} /></Field>
+          <Field label="類型（不選＝不限）"><Chips options={Object.entries(PROPERTY_TYPES)} value={f.propertyTypes} onChange={(v) => set('propertyTypes', v)} /></Field>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <Field label={`預算下限（${unit}）`}><input className="input" type="number" value={f.budgetMin} onChange={(e) => set('budgetMin', e.target.value)} /></Field>
+            <Field label={`預算上限（${unit}）`}><input className="input" type="number" value={f.budgetMax} onChange={(e) => set('budgetMax', e.target.value)} /></Field>
+            <Field label="坪數下限"><input className="input" type="number" value={f.pingMin} onChange={(e) => set('pingMin', e.target.value)} /></Field>
+            <Field label="坪數上限"><input className="input" type="number" value={f.pingMax} onChange={(e) => set('pingMax', e.target.value)} /></Field>
+            <Field label="至少幾房"><input className="input" type="number" value={f.roomsMin} onChange={(e) => set('roomsMin', e.target.value)} /></Field>
+            <Field label="屋齡上限（年）"><input className="input" type="number" value={f.maxAge} onChange={(e) => set('maxAge', e.target.value)} /></Field>
+            <label className="flex items-center gap-2 text-sm text-gray-600 col-span-2 self-end pb-2">
+              <input type="checkbox" checked={f.needParking} onChange={(e) => set('needParking', e.target.checked)} />需要車位
+            </label>
+          </div>
+          <Field label="其他需求"><input className="input" placeholder="要近學區、可養寵物…" value={f.requirement} onChange={(e) => set('requirement', e.target.value)} /></Field>
+        </div>
+
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Field label="下次追蹤日"><input className="input" type="date" value={f.nextFollowUpAt} onChange={(e) => set('nextFollowUpAt', e.target.value)} /></Field>
+          <Field label="備註" className="sm:col-span-2"><input className="input" value={f.note} onChange={(e) => set('note', e.target.value)} /></Field>
+        </div>
+        {err && <p className="text-sm text-red-500">{err}{dup && '。確定要另外建立，請再按一次儲存。'}</p>}
+        <div className="flex gap-2">
+          <button type="button" onClick={onClose} className="btn-secondary flex-1">取消</button>
+          <button type="submit" disabled={saving} className="btn-primary flex-1 disabled:opacity-60">{saving ? '儲存中...' : '儲存'}</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
