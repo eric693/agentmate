@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Pencil, Phone, Eye, Handshake, Trash2, Sparkles, MessageSquarePlus, Building2 } from 'lucide-react';
 import api from '../api/client';
+import { HelpButton } from '../components/Layout';
 import { Badge, Empty, Field, Toast, useToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { isAdmin } from '../lib/permissions';
@@ -94,7 +95,7 @@ export default function ClientDetail() {
       <div className="grid md:grid-cols-3 gap-4">
         <div className="bg-white rounded-2xl border border-gray-100 p-4 md:col-span-1 space-y-2">
           <div className="flex items-center gap-2">
-            <h1 className="text-lg font-bold text-gray-800">{c.name}</h1>
+            <div className="flex items-center gap-2"><h1 className="text-lg font-bold text-gray-800">{c.name}</h1><HelpButton /></div>
             <Badge cls={GRADE_CLS[c.grade]}>{c.grade}</Badge>
             <Badge cls="bg-warm text-gray-600">{sale ? '買屋' : '租屋'}</Badge>
           </div>

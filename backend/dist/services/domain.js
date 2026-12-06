@@ -7,6 +7,7 @@ exports.feeLimit = feeLimit;
 exports.feeFromRate = feeFromRate;
 exports.matchScore = matchScore;
 exports.canSeeAllClients = canSeeAllClients;
+exports.completenessScore = completenessScore;
 const app_1 = require("../app");
 exports.PROPERTY_TYPE_ZH = {
     APARTMENT: '公寓', MANSION: '華廈', BUILDING: '電梯大樓', TOWNHOUSE: '透天', SUITE: '套房',
@@ -134,4 +135,16 @@ function matchScore(l, c) {
 /** 業務能不能看全店客戶 */
 function canSeeAllClients(role, permissions) {
     return role === 'ADMIN' || Boolean(permissions?.includes('clients_all'));
+}
+// ── 物件資料完整度（與前端 lib/listingTools.ts 相同規則）──
+function completenessScore(l) {
+    const land = l.propertyType === 'LAND' || l.propertyType === 'PARKING';
+    const checks = [
+        [l.photos.length >= 5, 20], [l.price != null, 10], [l.buildingPing != null || (land && l.landPing != null), 10],
+        [land || l.rooms != null, 5], [land || !!l.floor, 5], [land || l.builtYear != null, 5],
+        [(l.description ?? '').length >= 80, 10], [l.features.length >= 3, 5], [!!l.addressPublic, 5],
+        [!!l.ownerId, 5], [!!l.mandateEnd, 10], [(l.documents ?? []).some((d) => d.kind === '委託書'), 10],
+    ];
+    const total = checks.reduce((t, [, w]) => t + w, 0);
+    return Math.round((checks.filter(([ok]) => ok).reduce((t, [, w]) => t + w, 0) / total) * 100);
 }

@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentMate 房仲管理系統｜系統介紹</title>
+<meta name="description" content="AgentMate：專為台灣房仲店設計的雲端管理系統。開發、物件、客戶、帶看、出價、成交、業績一站管理，支援委託書線上簽署、一鍵刊登、實價登錄行情與 LINE 提醒。">
+<link rel="icon" href="/icon-192.png">
+<style>
+  :root { --brand:#1f4e79; --brand-d:#163a5a; --brand-l:#4a78a3; --warm:#f5f0eb; --ink:#1f2937; --mute:#6b7280; --line:#e5e7eb; }
+  * { box-sizing:border-box; }
+  html { scroll-behavior:smooth; }
+  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif; color:var(--ink); line-height:1.7; background:#fff; }
+  a { color:var(--brand); }
+  .wrap { max-width:1080px; margin:0 auto; padding:0 20px; }
+  header.top { position:sticky; top:0; z-index:10; background:rgba(255,255,255,.92); backdrop-filter:blur(8px); border-bottom:1px solid var(--line); }
+  header.top .wrap { display:flex; align-items:center; gap:16px; height:56px; }
+  .logo { display:flex; align-items:center; gap:8px; font-weight:800; color:var(--ink); text-decoration:none; }
+  .logo b { width:30px; height:30px; border-radius:8px; background:var(--brand); color:#fff; display:grid; place-items:center; font-size:15px; }
+  nav.links { margin-left:auto; display:flex; gap:18px; font-size:14px; }
+  nav.links a { color:var(--mute); text-decoration:none; }
+  nav.links a:hover { color:var(--brand); }
+  .btn { display:inline-block; padding:10px 20px; border-radius:12px; font-weight:600; text-decoration:none; font-size:15px; }
+  .btn-p { background:var(--brand); color:#fff; }
+  .btn-p:hover { background:var(--brand-d); }
+  .btn-s { background:#fff; color:var(--brand); border:1px solid var(--line); }
+  .hero { background:linear-gradient(160deg,var(--brand) 0%,var(--brand-d) 100%); color:#fff; padding:72px 0 64px; }
+  .hero h1 { font-size:clamp(28px,4.6vw,44px); line-height:1.3; margin:0 0 14px; }
+  .hero p.lead { font-size:clamp(15px,2vw,18px); opacity:.88; max-width:640px; margin:0 0 26px; }
+  .hero .btn-s { border-color:transparent; }
+  .chips { display:flex; flex-wrap:wrap; gap:8px; margin-top:28px; }
+  .chips span { background:rgba(255,255,255,.12); border:1px solid rgba(255,255,255,.2); padding:4px 12px; border-radius:999px; font-size:13px; }
+  section { padding:64px 0; }
+  section.alt { background:var(--warm); }
+  h2 { font-size:clamp(22px,3vw,30px); margin:0 0 8px; }
+  .sub { color:var(--mute); margin:0 0 32px; }
+  .flow { display:grid; grid-template-columns:repeat(7,1fr); gap:8px; counter-reset:f; }
+  .flow div { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px 10px; text-align:center; position:relative; }
+  .flow div::before { counter-increment:f; content:counter(f); display:block; width:24px; height:24px; margin:0 auto 6px; border-radius:50%; background:var(--brand); color:#fff; font-size:12px; line-height:24px; font-weight:700; }
+  .flow b { display:block; font-size:15px; }
+  .flow small { color:var(--mute); font-size:12px; line-height:1.5; display:block; margin-top:2px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:16px; padding:20px; }
+  .card h3 { margin:0 0 4px; font-size:17px; display:flex; align-items:center; gap:8px; }
+  .card h3 i { font-style:normal; width:30px; height:30px; border-radius:9px; background:#e8eef5; display:grid; place-items:center; font-size:16px; }
+  .card p { margin:0 0 8px; color:var(--mute); font-size:14px; }
+  .card ul { margin:0; padding-left:18px; font-size:14px; }
+  .card li { margin:2px 0; }
+  .hl { display:grid; grid-template-columns:repeat(auto-fill,minmax(320px,1fr)); gap:20px; }
+  .hl .card { border-left:4px solid var(--brand); }
+  .tag { display:inline-block; font-size:11px; font-weight:700; color:var(--brand); background:#e8eef5; padding:1px 8px; border-radius:6px; margin-left:4px; vertical-align:middle; }
+  table { width:100%; border-collapse:collapse; background:#fff; border-radius:14px; overflow:hidden; font-size:14px; }
+  th, td { padding:11px 14px; border-bottom:1px solid var(--line); text-align:left; vertical-align:top; }
+  th { background:#f8fafc; font-weight:700; }
+  td.c, th.c { text-align:center; white-space:nowrap; }
+  .ok { color:#16a34a; font-weight:700; }
+  .no { color:#9ca3af; }
+  .steps { display:grid; grid-template-columns:1fr 1fr; gap:20px; }
+  .steps ol { margin:0; padding-left:20px; }
+  .steps li { margin:6px 0; font-size:15px; }
+  details { background:#fff; border:1px solid var(--line); border-radius:14px; padding:14px 18px; margin-bottom:10px; }
+  summary { cursor:pointer; font-weight:600; }
+  details p { margin:8px 0 0; color:var(--mute); font-size:14px; }
+  .cta { text-align:center; background:var(--brand); color:#fff; border-radius:24px; padding:44px 20px; }
+  .cta h2 { color:#fff; }
+  .cta p { opacity:.85; margin:0 0 22px; }
+  .cta .btn-s { border-color:transparent; }
+  footer { padding:28px 0 40px; color:var(--mute); font-size:13px; text-align:center; }
+  @media (max-width:860px) {
+    .flow { grid-template-columns:repeat(2,1fr); }
+    .steps { grid-template-columns:1fr; }
+    nav.links { display:none; }
+  }
+  @media print { header.top { position:static; } .hero { background:var(--brand) !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; } }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <a class="logo" href="#"><b>A</b>AgentMate</a>
+    <nav class="links">
+      <a href="#flow">作業流程</a>
+      <a href="#modules">功能模組</a>
+      <a href="#highlights">特色</a>
+      <a href="#roles">權限</a>
+      <a href="#start">快速上手</a>
+      <a href="#faq">常見問題</a>
+    </nav>
+    <a class="btn btn-p" href="/login" style="padding:7px 16px;font-size:14px">登入系統</a>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap">
+    <h1>AgentMate 房仲管理系統<br>從開發到成交，一套搞定</h1>
+    <p class="lead">專為台灣房仲店（加盟店、獨立店）設計的雲端系統。物件、屋主、客戶、帶看、出價、成交、業績都在同一個地方，手機和電腦都能用；委託書可以線上簽，591 文案一鍵產生，LINE 會自動提醒該做的事。</p>
+    <a class="btn btn-s" href="/login">登入系統</a>
+    <a class="btn" href="#modules" style="color:#fff">看功能介紹 ↓</a>
+    <div class="chips">
+      <span>委託書線上簽署</span><span>一鍵刊登＋浮水印</span><span>實價登錄行情</span><span>客戶自動配對</span>
+      <span>LINE 提醒</span><span>業績分配</span><span>匯出 Excel</span><span>修改紀錄</span><span>手機可安裝</span>
+    </div>
+  </div>
+</div>
+
+<section id="flow">
+  <div class="wrap">
+    <h2>房仲的一天，照著流程走</h2>
+    <p class="sub">每個步驟的資料自動往下一步帶，不用重複輸入；狀態改了，總覽、報表、行事曆跟著同步。</p>
+    <div class="flow">
+      <div><b>開發</b><small>記錄潛在屋主、追蹤進度</small></div>
+      <div><b>委託</b><small>屋主手機線上簽委託書</small></div>
+      <div><b>刊登</b><small>一鍵產生 591／樂屋網文案</small></div>
+      <div><b>配對</b><small>自動找出需求相符的客戶</small></div>
+      <div><b>帶看</b><small>預約、LINE 提醒、記錄回饋</small></div>
+      <div><b>出價</b><small>要約、斡旋、屋主回價</small></div>
+      <div><b>成交</b><small>用印、完稅、交屋、業績分配</small></div>
+    </div>
+  </div>
+</section>
+
+<section id="modules" class="alt">
+  <div class="wrap">
+    <h2>功能模組</h2>
+    <p class="sub">每個模組都可以新增、編輯、刪除、搜尋、篩選；頁面標題旁的「操作說明」隨時可看教學。</p>
+    <div class="grid">
+      <div class="card"><h3><i>📊</i>總覽</h3><p>上班第一眼就知道今天要做什麼。</p>
+        <ul><li>今日帶看、待追蹤客戶、快到期委託、待回覆出價</li><li>物件狀態、客戶等級、帶看量、每月成交等圓餅圖與長條圖</li><li>我的本月業績</li></ul></div>
+      <div class="card"><h3><i>📅</i>行事曆</h3><p>所有行程排在同一個月曆，直接在上面修改。</p>
+        <ul><li>帶看、客戶追蹤、開發追蹤、委託到期</li><li>點行程即可改時間、填帶看結果、記錄追蹤</li><li>電腦上可拖曳行程改日期</li></ul></div>
+      <div class="card"><h3><i>👣</i>開發</h3><p>還沒簽委託的潛在屋主名單。</p>
+        <ul><li>來源（掃街、來電、網路自售…）、期望價、追蹤紀錄</li><li>到期自動提醒</li><li>簽到委託一鍵轉成物件，屋主資料自動建立</li></ul></div>
+      <div class="card"><h3><i>🏢</i>物件</h3><p>售屋、租屋委託物件完整管理。</p>
+        <ul><li>坪數、格局、樓層、車位、委託期間、服務費率</li><li>照片批次上傳（大張照片也不怕）、資料完整度評分</li><li>分享頁（自動隱藏完整地址、底價、屋主）</li><li>鑰匙借還紀錄、調價紀錄、文件歸檔</li><li>分頁載入，物件再多也很順</li></ul></div>
+      <div class="card"><h3><i>🔑</i>屋主</h3><p>屋主聯絡資料與名下物件。</p>
+        <ul><li>一位屋主多個物件</li><li>篩選有委託中／沒有物件的屋主，方便回頭開發</li></ul></div>
+      <div class="card"><h3><i>👥</i>客戶</h3><p>買方、租客需求與追蹤。</p>
+        <ul><li>區域、預算、類型、房數、屋齡、車位需求</li><li>A／B／C 等級、下次追蹤時間、追蹤紀錄</li><li>自動推薦符合需求的物件</li><li>電話重複自動提醒</li></ul></div>
+      <div class="card"><h3><i>👁️</i>帶看</h3><p>預約到回報一次完成。</p>
+        <ul><li>帶看前 2 小時 LINE 提醒（含鑰匙／密碼資訊）</li><li>記錄客戶喜好度與回饋</li><li>依業務、狀態、日期篩選</li></ul></div>
+      <div class="card"><h3><i>🤝</i>出價</h3><p>要約書、斡旋金與屋主回價。</p>
+        <ul><li>有效期限、逾期提醒</li><li>屋主同意後一鍵轉成交</li></ul></div>
+      <div class="card"><h3><i>💰</i>成交</h3><p>成交案件進度與服務費。</p>
+        <ul><li>簽約 → 用印 → 完稅 → 交屋</li><li>買賣雙方服務費、業績分配（開發／銷售各幾 %）</li><li>解約自動扣回業績、物件與客戶恢復進行中</li></ul></div>
+      <div class="card"><h3><i>📈</i>實價登錄</h3><p>內政部實價登錄開放資料，談價有依據。</p>
+        <ul><li>每月 2、12、22 日自動更新，含最新 10 天「本期」資料</li><li>單價中位數、常見單價帶、每季走勢</li><li>物件頁自動比對同路段、相近坪數成交</li><li>排除親友、員工、法拍等特殊交易</li></ul></div>
+      <div class="card"><h3><i>🏆</i>業績報表</h3><p>每位業務的行動量與業績。</p>
+        <ul><li>開發、帶看、追蹤、出價、成交件數</li><li>依業績分配計算個人業績</li><li>本月、上月、今年或自訂期間</li></ul></div>
+      <div class="card"><h3><i>🛡️</i>帳號權限與修改紀錄</h3><p>店長掌控誰能看什麼、誰改了什麼。</p>
+        <ul><li>每個模組可個別開關</li><li>可設定業務只看自己的客戶</li><li>修改紀錄：欄位舊值 → 新值，誰、何時都查得到</li></ul></div>
+    </div>
+  </div>
+</section>
+
+<section id="highlights">
+  <div class="wrap">
+    <h2>讓業務省時間的特色功能</h2>
+    <p class="sub">把最花時間、最容易出錯的事情交給系統。</p>
+    <div class="hl">
+      <div class="card"><h3>✍️ 委託書線上簽署<span class="tag">新</span></h3>
+        <p>不用再約屋主見面簽紙本。業務確認委託條件（專任／一般、期間、價格、服務費）後產生連結，用 LINE 傳給屋主；屋主在手機上看完條款、手寫簽名就完成。</p>
+        <ul><li>簽好自動產生 PDF，存進物件「文件」</li><li>物件的委託期間、價格自動更新，開發中物件轉為銷售中</li><li>LINE 通知業務「屋主已簽署」</li><li>保留簽署時間、IP、裝置與條件雜湊，屋主可下載副本</li></ul></div>
+      <div class="card"><h3>📣 一鍵刊登＋照片浮水印<span class="tag">新</span></h3>
+        <p>591、樂屋網沒有開放自動上架，AgentMate 依各平台格式排好標題與內文，複製貼上即可。</p>
+        <ul><li>591、樂屋網、FB 社團、LINE 各一種版本</li><li>照片一次打包下載</li><li>自動印上店名浮水印，避免照片被別家盜用（原圖不受影響）</li></ul></div>
+      <div class="card"><h3>📑 匯出 Excel<span class="tag">新</span></h3>
+        <p>物件、客戶、成交、業績報表都能一鍵下載。</p>
+        <ul><li>依畫面上的篩選條件匯出</li><li>標題列固定、可篩選，打開就能用</li><li>業績報表含業務業績與成交明細兩張工作表</li></ul></div>
+      <div class="card"><h3>🎯 客戶自動配對</h3>
+        <p>新物件上架時，系統依區域、預算、類型、房數、坪數自動算出配對分數，列出最適合的客戶；客戶頁也會反過來推薦物件。</p></div>
+      <div class="card"><h3>🔔 LINE 自動提醒</h3>
+        <p>每位業務綁定自己的 LINE，該做的事系統會提醒。</p>
+        <ul><li>帶看前 2 小時</li><li>每天 9 點：今天要追蹤的客戶與開發</li><li>委託到期 30／14／7／1 天前</li><li>出價逾期、屋主完成簽署</li></ul></div>
+      <div class="card"><h3>📱 手機就能用</h3>
+        <p>介面為手機設計，加到主畫面就像 App；帶看現場就能查資料、記回饋。頁面按需載入，手機開啟更快。</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="roles" class="alt">
+  <div class="wrap">
+    <h2>店長與業務的權限</h2>
+    <p class="sub">業務的權限由店長在「帳號權限」逐項設定，下表為預設值。</p>
+    <table>
+      <thead><tr><th>功能</th><th class="c">店長</th><th class="c">業務（預設）</th><th>說明</th></tr></thead>
+      <tbody>
+        <tr><td>總覽、行事曆、開發、物件、屋主、客戶、帶看、出價、成交</td><td class="c ok">✔</td><td class="c ok">✔</td><td>店長可逐項關閉</td></tr>
+        <tr><td>看全店客戶</td><td class="c ok">✔</td><td class="c no">—</td><td>未開放時業務只看到自己負責的客戶與開發</td></tr>
+        <tr><td>業績報表</td><td class="c ok">✔</td><td class="c">可開放</td><td>依店內制度決定</td></tr>
+        <tr><td>物件底價</td><td class="c ok">✔</td><td class="c ok">✔</td><td>內部欄位，分享頁永遠不會顯示；業務匯出的 Excel 不含底價</td></tr>
+        <tr><td>店家設定、浮水印、實價資料管理</td><td class="c ok">✔</td><td class="c no">—</td><td>每個人都可以設定自己的電話與 LINE</td></tr>
+        <tr><td>帳號權限管理、修改紀錄</td><td class="c ok">✔</td><td class="c no">—</td><td>業務可改自己的帳號密碼</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>資料安全</h2>
+    <p class="sub">房仲資料含大量個資，系統設計時就把保護放在第一位。</p>
+    <div class="grid">
+      <div class="card"><h3><i>🔒</i>文件不公開</h3><p>委託書、謄本、契約存放在非公開位置，只有登入的同仁能下載。</p></div>
+      <div class="card"><h3><i>🙈</i>分享頁隱藏敏感資訊</h3><p>給客戶看的物件頁不含完整地址、底價、屋主資料與鑰匙資訊。</p></div>
+      <div class="card"><h3><i>🧾</i>每筆修改都有紀錄</h3><p>價格被改、客戶被刪，修改紀錄查得到是誰、何時、改了什麼。</p></div>
+      <div class="card"><h3><i>🌐</i>全站加密連線</h3><p>全程 HTTPS，密碼加密儲存；身分證字號在委託書上只顯示部分。</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="start" class="alt">
+  <div class="wrap">
+    <h2>快速上手</h2>
+    <p class="sub">第一天照著做，半小時就能開始用。</p>
+    <div class="steps">
+      <div class="card"><h3>店長</h3>
+        <ol>
+          <li>到「設定」填寫店名，決定是否開啟照片浮水印。</li>
+          <li>到「帳號權限」替每位業務建立帳號、勾選權限。</li>
+          <li>到「實價登錄 → 資料管理」選擇營業縣市，下載實價資料。</li>
+          <li>新增店內現有的物件與屋主。</li>
+          <li>請每位同仁到「設定」綁定 LINE。</li>
+        </ol></div>
+      <div class="card"><h3>業務</h3>
+        <ol>
+          <li>登入後到「設定」填電話、綁定 LINE。</li>
+          <li>把手上的客戶建進「客戶」，填好需求與下次追蹤時間。</li>
+          <li>新開發的屋主記在「開發」，簽到委託後轉成物件。</li>
+          <li>物件頁按「文件 → 發送簽署連結」，請屋主線上簽委託書。</li>
+          <li>用「一鍵刊登」複製文案、下載照片，上架 591、樂屋網。</li>
+          <li>每天看「總覽」和「行事曆」，跟著提醒做事。</li>
+        </ol></div>
+    </div>
+  </div>
+</section>
+
+<section id="faq">
+  <div class="wrap">
+    <h2>常見問題</h2>
+    <p class="sub">&nbsp;</p>
+    <details><summary>可以直接上架到 591、樂屋網嗎？</summary><p>這些平台沒有開放房仲業者自動上架的介面。AgentMate 會依各平台格式產生標題與內文，並把照片打包（含浮水印）下載，複製貼上即可完成刊登。</p></details>
+    <details><summary>線上簽的委託書有法律效力嗎？</summary><p>依《電子簽章法》，經雙方同意以電子方式簽署的文件，與書面簽名具相同效力。系統會在委託書 PDF 中保留簽署時間、IP、裝置與委託條件雜湊值作為紀錄。實際條款建議依公司制式委託書內容調整，可在「其他約定」補充。</p></details>
+    <details><summary>屋主沒有收到連結或連結過期怎麼辦？</summary><p>簽署連結 14 天內有效。到物件「文件」分頁可以重新複製連結、用 LINE 傳送，或重新發送一份；發送新的時，舊的待簽連結會自動失效。</p></details>
+    <details><summary>浮水印會改到原本的照片嗎？</summary><p>不會。浮水印只加在「下載全部照片」打包出來的檔案上，系統內與分享頁的照片維持原圖；需要時也可以選「下載原圖」。</p></details>
+    <details><summary>實價登錄資料多久更新一次？</summary><p>內政部每月 1、11、21 日發布資料，系統在 2、12、22 日自動更新，包含尚未併入季資料的最新 10 天「本期」成交。</p></details>
+    <details><summary>業務離職，資料會不見嗎？</summary><p>不會。店長在「帳號權限」停用帳號即可，該業務的物件、客戶、帶看與業績紀錄都會保留，可以指派給其他同仁。</p></details>
+    <details><summary>手機要裝 App 嗎？</summary><p>不用。用手機瀏覽器開啟網站，選「加到主畫面」，就會像 App 一樣出現在桌面，全螢幕開啟。</p></details>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="cta">
+      <h2>開始使用 AgentMate</h2>
+      <p>帳號由店長建立；還沒有帳號請洽店長或系統管理員。</p>
+      <a class="btn btn-s" href="/login">登入系統</a>
+    </div>
+  </div>
+</section>
+
+<footer>© AgentMate 房仲管理系統・實價登錄資料來源：內政部不動產交易實價查詢服務網（開放資料）・<a href="/photo-credits.html">示範照片來源</a></footer>
+</body>
+</html>

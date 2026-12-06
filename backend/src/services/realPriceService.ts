@@ -151,8 +151,12 @@ export function recentSeasons(n: number, now = new Date()) {
   return out; // 第一個是「本季」，內政部可能還沒提供，下載時會自動略過
 }
 
+/** season = 'CUR' 時下載「本期」（內政部每月 1、11、21 日發布最新 10 天的資料，還沒併入季檔） */
 async function download(season: string): Promise<Buffer | null> {
-  const res = await fetch(`${SOURCE}?season=${season}&type=zip&fileName=lvr_landcsv.zip`, { signal: AbortSignal.timeout(180_000) });
+  const url = season === 'CUR'
+    ? 'https://plvr.land.moi.gov.tw/Download?type=zip&fileName=lvr_landcsv.zip'
+    : `${SOURCE}?season=${season}&type=zip&fileName=lvr_landcsv.zip`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(180_000) });
   if (!res.ok) return null;
   const buf = Buffer.from(await res.arrayBuffer());
   if (buf.length < 100_000 || buf[0] !== 0x50 || buf[1] !== 0x4b) return null; // 不是 zip（該季尚未公布）
@@ -181,12 +185,13 @@ export function startImport(cities: string[], seasons = 8) {
   void (async () => {
     try {
       const state = readState();
-      const list = recentSeasons(seasons);
+      // 先匯「本期」（最新 10 天，同一筆之後出現在季檔時以編號去重），再匯各季
+      const list = ['CUR', ...recentSeasons(seasons)];
       for (const [i, season] of list.entries()) {
-        const fresh = i < 3; // 本季＋最近兩季：每次都重新比對
+        const fresh = i < 4; // 本期＋本季＋最近兩季：每次都重新比對
         const todo = codes.filter((c) => fresh || !(state[season] ?? []).includes(c));
         if (!todo.length) continue;
-        job.step = `下載 ${season}`;
+        job.step = `下載 ${season === 'CUR' ? '本期最新資料' : season}`;
         const buf = await download(season);
         if (!buf) continue;
         const zip = new AdmZip(buf);
@@ -194,7 +199,7 @@ export function startImport(cities: string[], seasons = 8) {
           for (const [suffix, kind] of [['a', 'SALE'], ['c', 'RENT']] as const) {
             const entry = zip.getEntry(`${c}_lvr_land_${suffix}.csv`);
             if (!entry) continue;
-            job.step = `匯入 ${season} ${CITY_CODES[c]}${kind === 'SALE' ? '買賣' : '租賃'}`;
+            job.step = `匯入 ${season === 'CUR' ? '本期' : season} ${CITY_CODES[c]}${kind === 'SALE' ? '買賣' : '租賃'}`;
             const rows = parseFile(entry.getData().toString('utf8'), CITY_CODES[c], kind, season);
             for (let k = 0; k < rows.length; k += 1000) {
               const r = await prisma.realPrice.createMany({ data: rows.slice(k, k + 1000), skipDuplicates: true });
@@ -203,8 +208,8 @@ export function startImport(cities: string[], seasons = 8) {
           }
           state[season] = [...new Set([...(state[season] ?? []), c])];
         }
-        job.seasons.push(season);
-        writeState(state);
+        job.seasons.push(season === 'CUR' ? '本期' : season);
+        if (season !== 'CUR') writeState(state);
       }
       job.step = '完成';
     } catch (e: any) {

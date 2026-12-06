@@ -16,6 +16,8 @@ const fs_1 = __importDefault(require("fs"));
 const path_1 = __importDefault(require("path"));
 const crypto_1 = __importDefault(require("crypto"));
 const adm_zip_1 = __importDefault(require("adm-zip"));
+const audit_1 = require("../services/audit");
+const watermark_1 = require("../services/watermark");
 const app_1 = require("../app");
 exports.DOC_DIR = path_1.default.resolve(__dirname, '../../private/docs');
 exports.DOC_KINDS = ['委託書', '要約書', '斡旋金收據', '不動產說明書', '買賣契約', '租賃契約', '權狀／謄本', '其他'];
@@ -64,6 +66,7 @@ async function uploadDocument(req, res) {
         data: { storeId: req.userId, listingId: l.id, kind, name, path: file, size: buf.length, mime: m[1], note: String(req.body.note ?? '').trim() || null, uploadedById: req.authUserId },
         include: { uploadedBy: { select: { name: true } } },
     });
+    await (0, audit_1.audit)(req, 'create', 'document', doc.id, `${l.code} ${doc.kind}`, { 檔名: [null, doc.name] });
     res.status(201).json(doc);
 }
 async function updateDocument(req, res) {
@@ -105,6 +108,7 @@ async function deleteDocument(req, res) {
         return;
     }
     await app_1.prisma.listingDocument.delete({ where: { id: d.id } });
+    await (0, audit_1.audit)(req, 'delete', 'document', d.id, d.kind, { 檔名: [d.name, null] });
     fs_1.default.rmSync(path_1.default.join(exports.DOC_DIR, path_1.default.basename(d.path)), { force: true });
     res.json({ ok: true });
 }
@@ -115,18 +119,31 @@ async function photosZip(req, res) {
         res.status(404).json({ error: '找不到物件' });
         return;
     }
+    // 店家有開浮水印就印上店名（?wm=0 可下載原圖）
+    const store = await app_1.prisma.user.findUnique({ where: { id: req.userId }, select: { watermark: true, watermarkText: true, storeName: true } });
+    const text = req.query.wm === '0' ? null : (0, watermark_1.watermarkTextOf)(store);
     const zip = new adm_zip_1.default();
-    l.photos.forEach((p, i) => {
+    let i = 0;
+    for (const p of l.photos) {
         const file = path_1.default.join(app_1.UPLOAD_DIR, p.replace(/^\/uploads\//, ''));
         if (!file.startsWith(app_1.UPLOAD_DIR) || !fs_1.default.existsSync(file))
-            return;
-        zip.addFile(`${l.code}-${String(i + 1).padStart(2, '0')}${path_1.default.extname(file)}`, fs_1.default.readFileSync(file));
-    });
+            continue;
+        const name = `${l.code}-${String(++i).padStart(2, '0')}`;
+        const raw = fs_1.default.readFileSync(file);
+        if (text) {
+            try {
+                zip.addFile(`${name}.jpg`, await (0, watermark_1.watermark)(raw, text));
+                continue;
+            }
+            catch { /* 讀不了的格式就放原圖 */ }
+        }
+        zip.addFile(`${name}${path_1.default.extname(file)}`, raw);
+    }
     if (!zip.getEntries().length) {
         res.status(400).json({ error: '這個物件還沒有照片' });
         return;
     }
     res.setHeader('Content-Type', 'application/zip');
-    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${l.code}-${l.title}-照片.zip`)}`);
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${l.code}-${l.title}-照片${text ? '（浮水印）' : ''}.zip`)}`);
     res.send(zip.toBuffer());
 }

@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/client';
 import { Page } from '../components/Layout';
+import { ExportButton } from '../components/ui';
+import { exportXlsx } from '../lib/download';
 import { DEAL_STAGES, fmtDate, money, priceText, toDateInput } from '../lib/labels';
 
 function monthRange(offset: number) {
@@ -28,7 +30,8 @@ export default function Reports() {
   const max = Math.max(1, ...(data?.agents ?? []).map((a: any) => a.fee));
 
   return (
-    <Page title="業績報表" sub="行動量（開發、帶看、追蹤、出價）與成交業績，依業績分配計算">
+    <Page title="業績報表" sub="行動量（開發、帶看、追蹤、出價）與成交業績，依業績分配計算"
+      actions={<ExportButton onExport={() => exportXlsx('/reports/performance.xlsx', { from: new Date(`${range.from}T00:00:00`).toISOString(), to: new Date(`${range.to}T00:00:00`).toISOString() }, '業績報表')} />}>
       <div className="flex gap-2 mb-4 flex-wrap items-center">
         {presets.map(([l, fn]) => <button key={l} onClick={() => setRange(fn())} className="text-sm px-3 py-1.5 rounded-lg bg-white border border-gray-100 text-gray-600 hover:border-brand">{l}</button>)}
         <input type="date" className="input w-auto" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />

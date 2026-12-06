@@ -9,6 +9,7 @@ import { isAdmin } from '../lib/permissions';
 export default function Settings() {
   const { user, refresh } = useAuth();
   const [storeName, setStoreName] = useState('');
+  const [wm, setWm] = useState({ watermark: true, watermarkText: '' });
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [line, setLine] = useState<{ enabled: boolean; bound: boolean; boundAt: string | null } | null>(null);
   const [code, setCode] = useState<string | null>(null);
@@ -16,7 +17,10 @@ export default function Settings() {
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
-    api.get('/settings/store').then((r) => setStoreName(r.data?.storeName ?? '')).catch(() => {});
+    api.get('/settings/store').then((r) => {
+      setStoreName(r.data?.storeName ?? '');
+      setWm({ watermark: r.data?.watermark ?? true, watermarkText: r.data?.watermarkText ?? '' });
+    }).catch(() => {});
     api.get('/line/binding').then((r) => setLine(r.data)).catch(() => {});
   }, []);
 
@@ -25,7 +29,7 @@ export default function Settings() {
     setTimeout(() => setMsg(''), 2500);
   }
   async function saveStore() {
-    await api.put('/settings/store', { storeName });
+    await api.put('/settings/store', { storeName, ...wm });
     await refresh();
     flash('已儲存店家資料');
   }
@@ -53,6 +57,16 @@ export default function Settings() {
             <Field label="店名（顯示在物件分享頁與系統左上角）">
               <input className="input" value={storeName} onChange={(e) => setStoreName(e.target.value)} placeholder="例：幸福房屋 中山加盟店" />
             </Field>
+            <label className="flex items-center gap-2 text-sm text-gray-700">
+              <input type="checkbox" checked={wm.watermark} onChange={(e) => setWm({ ...wm, watermark: e.target.checked })} />
+              刊登照片自動加浮水印
+            </label>
+            {wm.watermark && (
+              <Field label="浮水印文字（空白 = 用店名）">
+                <input className="input" value={wm.watermarkText} onChange={(e) => setWm({ ...wm, watermarkText: e.target.value })} placeholder={storeName || '例：幸福房屋 02-2345-6789'} maxLength={30} />
+              </Field>
+            )}
+            <p className="text-xs text-gray-400 -mt-1">在物件頁按「一鍵刊登 → 下載全部照片」時，照片會印上浮水印（原圖不會被改動）。</p>
             <button onClick={saveStore} className="btn-primary text-sm">儲存</button>
           </div>
         )}

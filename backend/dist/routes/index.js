@@ -12,6 +12,9 @@ const pipelineController_1 = require("../controllers/pipelineController");
 const realPriceController_1 = require("../controllers/realPriceController");
 const prospectController_1 = require("../controllers/prospectController");
 const documentController_1 = require("../controllers/documentController");
+const auditController_1 = require("../controllers/auditController");
+const exportController_1 = require("../controllers/exportController");
+const mandateController_1 = require("../controllers/mandateController");
 const overviewController_1 = require("../controllers/overviewController");
 const router = (0, express_1.Router)();
 // ── 帳號 ──
@@ -40,10 +43,12 @@ router.delete('/line/binding', auth_1.requireAuth, lineController_1.unbindMe);
 router.get('/dashboard', auth_1.requireAuth, overviewController_1.dashboard);
 router.get('/calendar', auth_1.requireAuth, overviewController_1.calendar);
 router.get('/reports/performance', auth_1.requireAuth, overviewController_1.performance);
+router.get('/reports/performance.xlsx', auth_1.requireAuth, exportController_1.exportPerformance);
 router.get('/settings/store', auth_1.requireAuth, overviewController_1.getStore);
 router.put('/settings/store', auth_1.requireAuth, overviewController_1.updateStore);
 // ── 物件 ──
 router.get('/listings', auth_1.requireAuth, listingController_1.listListings);
+router.get('/listings/export.xlsx', auth_1.requireAuth, exportController_1.exportListings);
 router.post('/listings', auth_1.requireAuth, listingController_1.createListing);
 router.post('/listings/photos', auth_1.requireAuth, listingController_1.uploadListingPhoto);
 router.get('/listings/:id', auth_1.requireAuth, listingController_1.getListing);
@@ -60,6 +65,11 @@ router.post('/listings/:id/documents', auth_1.requireAuth, documentController_1.
 router.put('/listings/:id/documents/:docId', auth_1.requireAuth, documentController_1.updateDocument);
 router.get('/listings/:id/documents/:docId/file', auth_1.requireAuth, documentController_1.downloadDocument);
 router.delete('/listings/:id/documents/:docId', auth_1.requireAuth, documentController_1.deleteDocument);
+router.get('/listings/:id/mandate-signs', auth_1.requireAuth, mandateController_1.listMandateSigns);
+router.post('/listings/:id/mandate-signs', auth_1.requireAuth, mandateController_1.createMandateSign);
+router.delete('/listings/:id/mandate-signs/:sid', auth_1.requireAuth, mandateController_1.cancelMandateSign);
+// ── 修改紀錄（店長）──
+router.get('/audit', auth_1.requireAuth, auth_1.requireAdmin, auditController_1.listAudit);
 // ── 實價登錄 ──
 router.get('/realprice/status', auth_1.requireAuth, realPriceController_1.realPriceStatus);
 router.post('/realprice/import', auth_1.requireAuth, realPriceController_1.realPriceImport);
@@ -82,6 +92,7 @@ router.put('/owners/:id', auth_1.requireAuth, peopleController_1.updateOwner);
 router.delete('/owners/:id', auth_1.requireAuth, peopleController_1.deleteOwner);
 // ── 客戶 ──
 router.get('/clients', auth_1.requireAuth, peopleController_1.listClients);
+router.get('/clients/export.xlsx', auth_1.requireAuth, exportController_1.exportClients);
 router.post('/clients', auth_1.requireAuth, peopleController_1.createClient);
 router.get('/clients/:id', auth_1.requireAuth, peopleController_1.getClient);
 router.put('/clients/:id', auth_1.requireAuth, peopleController_1.updateClient);
@@ -100,9 +111,14 @@ router.post('/offers', auth_1.requireAuth, pipelineController_1.createOffer);
 router.put('/offers/:id', auth_1.requireAuth, pipelineController_1.updateOffer);
 router.delete('/offers/:id', auth_1.requireAuth, pipelineController_1.deleteOffer);
 router.get('/deals', auth_1.requireAuth, pipelineController_1.listDeals);
+router.get('/deals/export.xlsx', auth_1.requireAuth, exportController_1.exportDeals);
 router.post('/deals', auth_1.requireAuth, pipelineController_1.createDeal);
 router.put('/deals/:id', auth_1.requireAuth, pipelineController_1.updateDeal);
 router.delete('/deals/:id', auth_1.requireAuth, pipelineController_1.deleteDeal);
 // ── 公開：物件分享頁 ──
 router.get('/public/listings/:token', overviewController_1.publicListing);
+// ── 公開：屋主線上簽委託書 ──
+router.get('/public/mandate/:token', mandateController_1.getMandateByToken);
+router.post('/public/mandate/:token', mandateController_1.signMandateByToken);
+router.get('/public/mandate/:token/pdf', mandateController_1.mandatePdfByToken);
 exports.default = router;

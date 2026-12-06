@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Plus, Pencil, Trash2, X, ShieldCheck, UserCog, KeyRound } from 'lucide-react';
 import api from '../api/client';
+import { HelpButton } from '../components/Layout';
 import SearchBox, { matches } from '../components/SearchBox';
 import { useAuth } from '../context/AuthContext';
 import { isAdmin } from '../lib/permissions';
@@ -61,7 +62,7 @@ export default function Accounts() {
       )}
       <div className="flex items-center justify-between mb-6 gap-3 flex-wrap">
         <div>
-          <h1 className="text-xl font-bold text-gray-800">帳號權限</h1>
+          <div className="flex items-center gap-2"><h1 className="text-xl font-bold text-gray-800">帳號權限</h1><HelpButton /></div>
           <p className="text-xs text-gray-400 mt-0.5">
             {admin ? '建立業務的登入帳號密碼，並設定每個人能使用哪些功能' : '修改您的登入帳號與密碼'}
           </p>

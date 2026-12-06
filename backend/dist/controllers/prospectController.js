@@ -17,6 +17,7 @@ const crypto_1 = __importDefault(require("crypto"));
 const client_1 = require("@prisma/client");
 const app_1 = require("../app");
 const domain_1 = require("../services/domain");
+const audit_1 = require("../services/audit");
 const dates_1 = require("../utils/dates");
 const STATUSES = ['NEW', 'CONTACTING', 'VISITED', 'SIGNED', 'LOST'];
 const PROPERTY_TYPES = ['APARTMENT', 'MANSION', 'BUILDING', 'TOWNHOUSE', 'SUITE', 'STORE', 'OFFICE', 'FACTORY', 'LAND', 'PARKING'];
@@ -100,6 +101,7 @@ async function createProspect(req, res) {
         data: { ...f, ownerName: f.ownerName, storeId: req.userId, agentId: agent.id, status: f.status ?? 'NEW' },
         include,
     });
+    await (0, audit_1.audit)(req, 'create', 'prospect', p.id, p.ownerName);
     res.status(201).json(p);
 }
 async function updateProspect(req, res) {
@@ -118,7 +120,9 @@ async function updateProspect(req, res) {
         res.status(400).json({ error: '找不到這位業務' });
         return;
     }
-    res.json(await app_1.prisma.prospect.update({ where: { id: cur.id }, data: { ...f, agentId: agent?.id }, include }));
+    const updated = await app_1.prisma.prospect.update({ where: { id: cur.id }, data: { ...f, agentId: agent?.id }, include });
+    await (0, audit_1.audit)(req, 'update', 'prospect', cur.id, cur.ownerName, (0, audit_1.diff)(cur, updated, ['ownerName', 'phone', 'address', 'expectedPrice', 'status', 'source', 'agentId', 'nextAt', 'note']));
+    res.json(updated);
 }
 async function deleteProspect(req, res) {
     const cur = await app_1.prisma.prospect.findFirst({ where: { id: req.params.id, ...scope(req) } });
@@ -127,6 +131,7 @@ async function deleteProspect(req, res) {
         return;
     }
     await app_1.prisma.prospect.delete({ where: { id: cur.id } });
+    await (0, audit_1.audit)(req, 'delete', 'prospect', cur.id, cur.ownerName, { 狀態: [cur.status, null] });
     res.json({ ok: true });
 }
 // ── 追蹤紀錄 ──
@@ -217,6 +222,7 @@ async function convertProspect(req, res) {
                 await tx.prospect.update({ where: { id: p.id }, data: { status: 'SIGNED', listingId: l.id } });
                 return l;
             });
+            await (0, audit_1.audit)(req, 'create', 'listing', listing.id, `${listing.code} ${listing.title}`, { 來源: [null, `開發紀錄：${p.ownerName}`] });
             res.status(201).json({ listingId: listing.id, code: listing.code, ownerId: owner.id });
             return;
         }

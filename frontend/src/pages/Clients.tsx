@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search, Phone, AlarmClock } from 'lucide-react';
 import api from '../api/client';
 import { Client } from '../types';
 import { Page } from '../components/Layout';
-import { Badge, Empty } from '../components/ui';
+import { Badge, Empty, ExportButton } from '../components/ui';
+import { exportXlsx } from '../lib/download';
 import ClientForm from '../components/ClientForm';
 import { CLIENT_STATUS, GRADE_CLS, PROPERTY_TYPES, budgetText, daysUntil, fmtDate } from '../lib/labels';
 
@@ -13,6 +14,9 @@ export default function Clients() {
   const [params] = useSearchParams();
   const [list, setList] = useState<Client[]>([]);
   const [loading, setLoading] = useState(true);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [more, setMore] = useState(false);
   const [status, setStatus] = useState('ACTIVE');
   const [grade, setGrade] = useState('');
   const [dealType, setDealType] = useState('');
@@ -20,22 +24,35 @@ export default function Clients() {
   const [q, setQ] = useState('');
   const [showAdd, setShowAdd] = useState(false);
 
+  const filterKey = JSON.stringify([status, grade, dealType, due, q]);
+  const lastKey = useRef(filterKey);
   useEffect(() => {
+    // 篩選改變 → 回到第 1 頁（由下一輪載入）
+    if (lastKey.current !== filterKey) {
+      lastKey.current = filterKey;
+      if (page !== 1) { setPage(1); return; }
+    }
     const t = setTimeout(() => {
-      setLoading(true);
+      if (page === 1) setLoading(true);
       const p = new URLSearchParams();
       if (status) p.set('status', status);
       if (grade) p.set('grade', grade);
       if (dealType) p.set('dealType', dealType);
       if (due) p.set('due', '1');
       if (q.trim()) p.set('q', q.trim());
-      api.get(`/clients?${p}`).then((r) => setList(r.data)).finally(() => setLoading(false));
-    }, q ? 300 : 0);
+      p.set('page', String(page));
+      p.set('size', '30');
+      if (page > 1) setMore(true);
+      api.get(`/clients?${p}`).then((r) => {
+        setTotal(r.data.total);
+        setList((x) => (page > 1 ? [...x, ...r.data.items] : r.data.items));
+      }).finally(() => { setLoading(false); setMore(false); });
+    }, q && page === 1 ? 300 : 0);
     return () => clearTimeout(t);
-  }, [status, grade, dealType, due, q]);
+  }, [filterKey, page]);
 
   return (
-    <Page title="客戶" sub={`共 ${list.length} 位`} actions={<button onClick={() => setShowAdd(true)} className="btn-primary text-sm flex items-center gap-1.5"><Plus className="w-4 h-4" />新增客戶</button>}>
+    <Page title="客戶" sub={`共 ${total} 位`} actions={<><ExportButton onExport={() => exportXlsx('/clients/export.xlsx', { status, grade, dealType, due, q: q.trim() }, '客戶清單')} /><button onClick={() => setShowAdd(true)} className="btn-primary text-sm flex items-center gap-1.5"><Plus className="w-4 h-4" />新增客戶</button></>}>
       <div className="flex gap-2 mb-4 flex-wrap">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -86,6 +103,9 @@ export default function Clients() {
             );
           })}
         </div>
+      )}
+      {!loading && list.length < total && (
+        <button onClick={() => setPage((n) => n + 1)} disabled={more} className="btn-secondary w-full mt-3 text-sm">{more ? '載入中…' : `載入更多（還有 ${total - list.length} 位）`}</button>
       )}
       {showAdd && <ClientForm onClose={() => setShowAdd(false)} onSaved={(c) => { setShowAdd(false); navigate(`/clients/${c.id}`); }} />}
     </Page>

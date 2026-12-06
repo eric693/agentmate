@@ -139,3 +139,20 @@ export function matchScore(l: MatchListing, c: MatchClient): { score: number; re
 export function canSeeAllClients(role?: string, permissions?: string[]) {
   return role === 'ADMIN' || Boolean(permissions?.includes('clients_all'));
 }
+
+// ── 物件資料完整度（與前端 lib/listingTools.ts 相同規則）──
+export function completenessScore(l: {
+  photos: string[]; price: unknown; buildingPing: unknown; landPing: unknown; propertyType: string; rooms: number | null;
+  floor: string | null; builtYear: number | null; description: string | null; features: string[]; addressPublic: string | null;
+  ownerId: string | null; mandateEnd: Date | null; documents?: { kind: string }[];
+}) {
+  const land = l.propertyType === 'LAND' || l.propertyType === 'PARKING';
+  const checks: [boolean, number][] = [
+    [l.photos.length >= 5, 20], [l.price != null, 10], [l.buildingPing != null || (land && l.landPing != null), 10],
+    [land || l.rooms != null, 5], [land || !!l.floor, 5], [land || l.builtYear != null, 5],
+    [(l.description ?? '').length >= 80, 10], [l.features.length >= 3, 5], [!!l.addressPublic, 5],
+    [!!l.ownerId, 5], [!!l.mandateEnd, 10], [(l.documents ?? []).some((d) => d.kind === '委託書'), 10],
+  ];
+  const total = checks.reduce((t, [, w]) => t + w, 0);
+  return Math.round((checks.filter(([ok]) => ok).reduce((t, [, w]) => t + w, 0) / total) * 100);
+}

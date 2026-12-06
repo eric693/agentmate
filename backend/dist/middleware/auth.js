@@ -28,7 +28,7 @@ async function requireAuth(req, res, next) {
     }
     const user = await app_1.prisma.user.findUnique({
         where: { id: payload.userId },
-        select: { id: true, role: true, ownerId: true, permissions: true, active: true },
+        select: { id: true, name: true, role: true, ownerId: true, permissions: true, active: true },
     });
     if (!user || !user.active) {
         res.status(401).json({ error: user ? '此帳號已停用' : 'Invalid token' });
@@ -38,6 +38,7 @@ async function requireAuth(req, res, next) {
     req.userId = user.role === 'STAFF' && user.ownerId ? user.ownerId : user.id;
     req.role = user.role;
     req.permissions = user.permissions;
+    req.userName = user.name;
     if (user.role === 'STAFF') {
         const module = (0, permissions_1.moduleForPath)(req.path);
         if (module && !user.permissions.includes(module)) {

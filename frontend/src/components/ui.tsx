@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { X, FileSpreadsheet } from 'lucide-react';
 import api from '../api/client';
 import { Client, Listing, TeamMember } from '../types';
 import { priceText } from '../lib/labels';
@@ -139,4 +139,15 @@ export function useDebounced<T>(value: T, ms = 300) {
     return () => clearTimeout(t);
   }, [value, ms]);
   return v;
+}
+
+/** 匯出 Excel 按鈕 */
+export function ExportButton({ onExport }: { onExport: () => Promise<void> }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <button onClick={async () => { setBusy(true); try { await onExport(); } catch { alert('匯出失敗，請稍後再試'); } finally { setBusy(false); } }}
+      disabled={busy} className="btn-secondary text-sm flex items-center gap-1.5 disabled:opacity-60" title="依目前的篩選條件匯出">
+      <FileSpreadsheet className="w-4 h-4 text-green-600" />{busy ? '匯出中…' : '匯出 Excel'}
+    </button>
+  );
 }

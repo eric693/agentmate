@@ -18,6 +18,7 @@ const client_1 = require("@prisma/client");
 const app_1 = require("../app");
 const config_1 = require("../config");
 const uploadService_1 = require("../services/uploadService");
+const audit_1 = require("../services/audit");
 const domain_1 = require("../services/domain");
 const DEAL_TYPES = ['SALE', 'RENT'];
 const PROPERTY_TYPES = ['APARTMENT', 'MANSION', 'BUILDING', 'TOWNHOUSE', 'SUITE', 'STORE', 'OFFICE', 'FACTORY', 'LAND', 'PARKING'];
@@ -117,8 +118,30 @@ async function listListings(req, res) {
             { owner: { name: { contains: s } } }, { owner: { phone: { contains: s } } },
         ];
     }
-    const listings = await app_1.prisma.listing.findMany({ where, include: listInclude, orderBy: { updatedAt: 'desc' }, take: 500 });
-    res.json(listings);
+    if (q.quality === 'nodoc')
+        where.documents = { none: { kind: '委託書' } };
+    if (!q.page) {
+        // 不分頁（下拉選單等）：最多 500 筆
+        res.json(await app_1.prisma.listing.findMany({ where, include: listInclude, orderBy: { updatedAt: 'desc' }, take: req.exportAll ? 20000 : 500 }));
+        return;
+    }
+    // 分頁：完整度要算過才能篩選／排序，所以先取出符合條件的（店內物件量級在數千筆內），再排序切頁
+    const rows = (await app_1.prisma.listing.findMany({ where, include: listInclude, orderBy: { updatedAt: 'desc' }, take: 5000 }))
+        .map((l) => ({ ...l, score: (0, domain_1.completenessScore)(l) }))
+        .filter((l) => (q.quality === 'low' ? l.score < 80 : true));
+    const price = (l) => Number(l.price ?? 0);
+    const sorters = {
+        priceDesc: (a, b) => price(b) - price(a),
+        priceAsc: (a, b) => price(a) - price(b),
+        score: (a, b) => a.score - b.score,
+        mandate: (a, b) => (a.mandateEnd?.getTime() ?? Infinity) - (b.mandateEnd?.getTime() ?? Infinity),
+        created: (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+    };
+    if (sorters[String(q.sort)])
+        rows.sort(sorters[String(q.sort)]);
+    const page = Math.max(1, Number(q.page) || 1);
+    const size = Math.min(100, Math.max(6, Number(q.size) || 24));
+    res.json({ items: rows.slice((page - 1) * size, page * size), total: rows.length, page, size });
 }
 async function getListing(req, res) {
     const l = await app_1.prisma.listing.findFirst({
@@ -173,6 +196,7 @@ async function createListing(req, res) {
                 },
                 include: listInclude,
             });
+            await (0, audit_1.audit)(req, 'create', 'listing', listing.id, `${listing.code} ${listing.title}`);
             res.status(201).json(listing);
             return;
         }
@@ -213,6 +237,7 @@ async function updateListing(req, res) {
         },
         include: listInclude,
     });
+    await (0, audit_1.audit)(req, 'update', 'listing', cur.id, `${cur.code} ${cur.title}`, (0, audit_1.diff)(cur, listing));
     res.json(listing);
 }
 async function deleteListing(req, res) {
@@ -226,6 +251,7 @@ async function deleteListing(req, res) {
         return;
     }
     await app_1.prisma.listing.delete({ where: { id: cur.id } });
+    await (0, audit_1.audit)(req, 'delete', 'listing', cur.id, `${cur.code} ${cur.title}`, { 價格: [Number(cur.price ?? 0), null], 狀態: [cur.status, null] });
     res.json({ ok: true });
 }
 /** 重新產生分享連結（舊連結失效） */

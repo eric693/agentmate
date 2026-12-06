@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Pencil, Share2, KeyRound, Eye, Handshake, BadgeDollarSign, Trash2, Phone, Copy, Building2, Sparkles, RefreshCw, Megaphone, FileText, LineChart } from 'lucide-react';
 import { CompletenessCard, DocumentsTab, PostingModal, RealPriceTab } from '../components/ListingExtras';
+import MandatePanel from '../components/MandatePanel';
 import api from '../api/client';
+import { HelpButton } from '../components/Layout';
 import { Badge, Empty, Toast, useToast } from '../components/ui';
 import ListingForm from '../components/ListingForm';
 import { DealForm, OfferForm, ShowingFeedback, ShowingForm } from '../components/PipelineForms';
@@ -141,7 +143,7 @@ export default function ListingDetail() {
               <Badge cls={st.cls}>{st.label}</Badge>
               <span className="text-xs text-gray-400 ml-auto">{l.code}</span>
             </div>
-            <h1 className="text-lg font-bold text-gray-800">{l.title}</h1>
+            <div className="flex items-center gap-2"><h1 className="text-lg font-bold text-gray-800">{l.title}</h1><HelpButton /></div>
             <div className="text-xs text-gray-500">{l.address}</div>
             <div className="text-2xl font-bold text-brand mt-2">{priceText(l.dealType, l.price)}</div>
             {l.floorPrice && <div className="text-xs text-gray-400">底價 {priceText(l.dealType, l.floorPrice)}（內部）</div>}
@@ -270,7 +272,7 @@ export default function ListingDetail() {
           </div>
         ))}
         {tab === 'realprice' && <RealPriceTab l={l} />}
-        {tab === 'docs' && <DocumentsTab listingId={l.id} onChanged={load} />}
+        {tab === 'docs' && <div className="space-y-3"><MandatePanel l={l} onChanged={load} /><DocumentsTab key={l.updatedAt} listingId={l.id} onChanged={load} /></div>}
         {tab === 'keys' && (l.keyLogs.length === 0 ? <Empty>沒有鑰匙借還紀錄</Empty> : (
           <div className="bg-white rounded-2xl border border-gray-100 divide-y divide-gray-50 text-sm">
             {l.keyLogs.map((k: any) => (

@@ -23,6 +23,9 @@ import {
   addProspectLog, updateProspectLog, deleteProspectLog, convertProspect,
 } from '../controllers/prospectController';
 import { listDocuments, uploadDocument, updateDocument, downloadDocument, deleteDocument, photosZip } from '../controllers/documentController';
+import { listAudit } from '../controllers/auditController';
+import { exportListings, exportClients, exportDeals, exportPerformance } from '../controllers/exportController';
+import { listMandateSigns, createMandateSign, cancelMandateSign, getMandateByToken, signMandateByToken, mandatePdfByToken } from '../controllers/mandateController';
 import { dashboard, calendar, performance, getStore, updateStore, publicListing } from '../controllers/overviewController';
 
 const router = Router();
@@ -55,11 +58,13 @@ router.delete('/line/binding', requireAuth, unbindMe);
 router.get('/dashboard', requireAuth, dashboard);
 router.get('/calendar', requireAuth, calendar);
 router.get('/reports/performance', requireAuth, performance);
+router.get('/reports/performance.xlsx', requireAuth, exportPerformance);
 router.get('/settings/store', requireAuth, getStore);
 router.put('/settings/store', requireAuth, updateStore);
 
 // ── 物件 ──
 router.get('/listings', requireAuth, listListings);
+router.get('/listings/export.xlsx', requireAuth, exportListings);
 router.post('/listings', requireAuth, createListing);
 router.post('/listings/photos', requireAuth, uploadListingPhoto);
 router.get('/listings/:id', requireAuth, getListing);
@@ -76,6 +81,12 @@ router.post('/listings/:id/documents', requireAuth, uploadDocument);
 router.put('/listings/:id/documents/:docId', requireAuth, updateDocument);
 router.get('/listings/:id/documents/:docId/file', requireAuth, downloadDocument);
 router.delete('/listings/:id/documents/:docId', requireAuth, deleteDocument);
+router.get('/listings/:id/mandate-signs', requireAuth, listMandateSigns);
+router.post('/listings/:id/mandate-signs', requireAuth, createMandateSign);
+router.delete('/listings/:id/mandate-signs/:sid', requireAuth, cancelMandateSign);
+
+// ── 修改紀錄（店長）──
+router.get('/audit', requireAuth, requireAdmin, listAudit);
 
 // ── 實價登錄 ──
 router.get('/realprice/status', requireAuth, realPriceStatus);
@@ -102,6 +113,7 @@ router.delete('/owners/:id', requireAuth, deleteOwner);
 
 // ── 客戶 ──
 router.get('/clients', requireAuth, listClients);
+router.get('/clients/export.xlsx', requireAuth, exportClients);
 router.post('/clients', requireAuth, createClient);
 router.get('/clients/:id', requireAuth, getClient);
 router.put('/clients/:id', requireAuth, updateClient);
@@ -121,11 +133,16 @@ router.post('/offers', requireAuth, createOffer);
 router.put('/offers/:id', requireAuth, updateOffer);
 router.delete('/offers/:id', requireAuth, deleteOffer);
 router.get('/deals', requireAuth, listDeals);
+router.get('/deals/export.xlsx', requireAuth, exportDeals);
 router.post('/deals', requireAuth, createDeal);
 router.put('/deals/:id', requireAuth, updateDeal);
 router.delete('/deals/:id', requireAuth, deleteDeal);
 
 // ── 公開：物件分享頁 ──
 router.get('/public/listings/:token', publicListing);
+// ── 公開：屋主線上簽委託書 ──
+router.get('/public/mandate/:token', getMandateByToken);
+router.post('/public/mandate/:token', signMandateByToken);
+router.get('/public/mandate/:token/pdf', mandatePdfByToken);
 
 export default router;

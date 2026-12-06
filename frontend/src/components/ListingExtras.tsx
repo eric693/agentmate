@@ -29,22 +29,8 @@ function CopyBtn({ text, label = '複製' }: { text: string; label?: string }) {
   );
 }
 
-/** 下載需要登入的檔案（帶 token） */
-export async function downloadAuthed(url: string, fallbackName: string, inline = false) {
-  const r = await api.get(url, { responseType: 'blob' });
-  const blobUrl = URL.createObjectURL(r.data);
-  if (inline) {
-    window.open(blobUrl, '_blank');
-  } else {
-    const cd = String(r.headers['content-disposition'] ?? '');
-    const m = /filename\*=UTF-8''([^;]+)/.exec(cd);
-    const a = document.createElement('a');
-    a.href = blobUrl;
-    a.download = m ? decodeURIComponent(m[1]) : fallbackName;
-    a.click();
-  }
-  setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
-}
+export { downloadAuthed } from '../lib/download';
+import { downloadAuthed } from '../lib/download';
 
 // ── 一鍵刊登 ──────────────────────────────────────────────
 const PLATFORM_URL: Record<string, string> = {
@@ -62,7 +48,7 @@ export function PostingModal({ l, onClose }: { l: any; onClose: () => void }) {
   return (
     <Modal title="一鍵刊登文案" onClose={onClose}>
       <div className="space-y-3">
-        <p className="text-xs text-gray-500">591、樂屋網沒有開放自動上架，系統幫你把各平台的標題、內文排好，照片也能一次打包下載，複製貼上就能刊登。</p>
+        <p className="text-xs text-gray-500">591、樂屋網沒有開放自動上架，系統幫你把各平台的標題、內文排好，照片也能一次打包下載，複製貼上就能刊登。打包的照片會自動印上店名浮水印，避免被別家盜用（店長可在「設定」修改或關閉）。</p>
         {c.score < 80 && <div className="text-xs bg-amber-50 text-amber-700 rounded-lg px-3 py-2">資料完整度 {c.score} 分，建議先補：{c.missing.slice(0, 3).map((m) => m.label).join('、')}</div>}
         <div className="flex gap-1 flex-wrap">
           {texts.map((x) => (
@@ -84,6 +70,7 @@ export function PostingModal({ l, onClose }: { l: any; onClose: () => void }) {
           <button onClick={() => downloadAuthed(`/listings/${l.id}/photos.zip`, `${l.code}-照片.zip`).catch(() => alert('這個物件還沒有照片'))} disabled={!l.photos.length} className="btn-secondary text-sm flex items-center gap-1.5 disabled:opacity-40">
             <Download className="w-4 h-4" />下載全部照片（{l.photos.length} 張）
           </button>
+          {l.photos.length > 0 && <button onClick={() => downloadAuthed(`/listings/${l.id}/photos.zip?wm=0`, `${l.code}-照片.zip`)} className="text-xs text-gray-400 hover:text-brand">下載原圖（不加浮水印）</button>}
           {PLATFORM_URL[key] && <a href={PLATFORM_URL[key]} target="_blank" rel="noreferrer" className="btn-secondary text-sm flex items-center gap-1.5"><ExternalLink className="w-4 h-4" />開啟 {t.name}</a>}
         </div>
       </div>

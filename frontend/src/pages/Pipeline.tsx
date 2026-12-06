@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { Plus, Phone, KeyRound, Pencil, Trash2 } from 'lucide-react';
 import api from '../api/client';
 import { Page } from '../components/Layout';
-import { AgentFilter, Badge, Empty, SearchInput, Toast, useDebounced, useToast } from '../components/ui';
+import { AgentFilter, Badge, Empty, ExportButton, SearchInput, Toast, useDebounced, useToast } from '../components/ui';
+import { exportXlsx } from '../lib/download';
 import { DealForm, OfferForm, ShowingFeedback, ShowingForm } from '../components/PipelineForms';
 import { DEAL_STAGES, KEY_STATUS, OFFER_STATUS, SHOWING_STATUS, fmtDate, money, priceText } from '../lib/labels';
 import { isAdmin } from '../lib/permissions';
@@ -216,7 +217,7 @@ export function Deals() {
   const [toast, showToast] = useToast();
   const thisYear = new Date().getFullYear();
 
-  function load() {
+  function dealParams() {
     const p = new URLSearchParams();
     if (stageF) p.set('stage', stageF);
     if (dealType) p.set('dealType', dealType);
@@ -226,7 +227,10 @@ export function Deals() {
       p.set('to', new Date(Number(year) + 1, 0, 1).toISOString());
     }
     if (dq.trim()) p.set('q', dq.trim());
-    api.get(`/deals?${p}`).then((r) => setList(r.data)).catch(() => {});
+    return p;
+  }
+  function load() {
+    api.get(`/deals?${dealParams()}`).then((r) => setList(r.data)).catch(() => {});
   }
   useEffect(load, [stageF, dealType, agent, year, dq]);
 
@@ -242,7 +246,7 @@ export function Deals() {
   }
 
   return (
-    <Page title="成交" sub="簽約 → 用印 → 完稅 → 交屋" actions={<button onClick={() => setShowAdd(true)} className="btn-primary text-sm flex items-center gap-1.5"><Plus className="w-4 h-4" />登錄成交</button>}>
+    <Page title="成交" sub="簽約 → 用印 → 完稅 → 交屋" actions={<><ExportButton onExport={() => exportXlsx('/deals/export.xlsx', Object.fromEntries(dealParams()), '成交清單')} /><button onClick={() => setShowAdd(true)} className="btn-primary text-sm flex items-center gap-1.5"><Plus className="w-4 h-4" />登錄成交</button></>}>
       <div className="flex gap-2 mb-4 flex-wrap">
         <SearchInput value={q} onChange={setQ} placeholder="搜尋物件編號、案名、買方／承租方" />
         <select className="input w-auto" value={stageF} onChange={(e) => setStageF(e.target.value)}>

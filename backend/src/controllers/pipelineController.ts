@@ -2,6 +2,7 @@ import { Response } from 'express';
 import { Prisma } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth';
 import { prisma } from '../app';
+import { audit, diff } from '../services/audit';
 import { canSeeAllClients, feeLimit } from '../services/domain';
 
 const str = (v: unknown) => (v === undefined ? undefined : String(v ?? '').trim() || null);
@@ -80,6 +81,7 @@ export async function createShowing(req: AuthRequest, res: Response) {
     },
     include: showingInclude,
   });
+  await audit(req, 'create', 'showing', showing.id, `${showing.listing.code} ${showing.client.name}`);
   res.status(201).json(showing);
 }
 
@@ -118,6 +120,7 @@ export async function updateShowing(req: AuthRequest, res: Response) {
   });
   // 帶看完成 → 算一次客戶聯繫
   if (b.status === 'DONE') await prisma.client.update({ where: { id: cur.clientId }, data: { lastContactAt: new Date() } });
+  await audit(req, 'update', 'showing', cur.id, `${showing.listing.code} ${showing.client.name}`, diff(cur, showing, ['scheduledAt', 'status', 'interest', 'feedback', 'agentId', 'listingId', 'clientId']));
   res.json(showing);
 }
 
@@ -130,6 +133,7 @@ export async function deleteShowing(req: AuthRequest, res: Response) {
     return;
   }
   await prisma.showing.delete({ where: { id: cur.id } });
+  await audit(req, 'delete', 'showing', cur.id, null, { 帶看時間: [cur.scheduledAt.toISOString(), null] });
   res.json({ ok: true });
 }
 
@@ -183,6 +187,7 @@ export async function createOffer(req: AuthRequest, res: Response) {
     }),
     ...(listing.status === 'ACTIVE' ? [prisma.listing.update({ where: { id: listing.id }, data: { status: 'NEGOTIATING' } })] : []),
   ]);
+  await audit(req, 'create', 'offer', offer.id, `${offer.listing.code} ${offer.client.name}`, { 出價: [null, Number(offer.price)] });
   res.status(201).json(offer);
 }
 
@@ -221,6 +226,7 @@ export async function updateOffer(req: AuthRequest, res: Response) {
     include: offerInclude,
   });
   if (['REJECTED', 'WITHDRAWN', 'EXPIRED'].includes(offer.status)) await releaseListingIfIdle(cur.listingId);
+  await audit(req, 'update', 'offer', cur.id, `${offer.listing.code} ${offer.client.name}`, diff(cur, offer, ['price', 'counterPrice', 'deposit', 'validUntil', 'status', 'kind', 'agentId', 'note']));
   res.json(offer);
 }
 
@@ -231,6 +237,7 @@ export async function deleteOffer(req: AuthRequest, res: Response) {
     return;
   }
   await prisma.offer.delete({ where: { id: cur.id } });
+  await audit(req, 'delete', 'offer', cur.id, null, { 出價: [Number(cur.price), null], 狀態: [cur.status, null] });
   await releaseListingIfIdle(cur.listingId);
   res.json({ ok: true });
 }
@@ -266,6 +273,11 @@ async function buildSplits(req: AuthRequest, input: unknown, totalFee: number, f
   return rows;
 }
 
+/** 業績分配文字：林志明 開發 50%、店長 銷售 50% */
+function splitText(splits: { percent: unknown; role: string; user?: { name: string } | null }[]) {
+  return splits.map((s) => `${s.user?.name ?? '—'} ${s.role} ${Number(s.percent)}%`).join('、');
+}
+
 function scopeDeals(req: AuthRequest): Prisma.DealWhereInput {
   return mineOnly(req)
     ? { storeId: req.userId!, OR: [{ splits: { some: { userId: req.authUserId! } } }, { client: { agentId: req.authUserId! } }] }
@@ -282,7 +294,7 @@ export async function listDeals(req: AuthRequest, res: Response) {
   if (q.agentId) and.push({ splits: { some: { userId: q.agentId === 'me' ? req.authUserId! : String(q.agentId) } } });
   if (q.q) and.push({ OR: searchListingClient(String(q.q)) });
   if (and.length) where.AND = [...((where.AND as Prisma.DealWhereInput[]) ?? []), ...and];
-  res.json(await prisma.deal.findMany({ where, include: dealInclude, orderBy: { signedAt: 'desc' }, take: 500 }));
+  res.json(await prisma.deal.findMany({ where, include: dealInclude, orderBy: { signedAt: 'desc' }, take: (req as any).exportAll ? 20000 : 500 }));
 }
 
 export async function createDeal(req: AuthRequest, res: Response) {
@@ -329,6 +341,9 @@ export async function createDeal(req: AuthRequest, res: Response) {
     await tx.offer.updateMany({ where: { listingId: listing.id, status: 'PENDING' }, data: { status: 'REJECTED', note: '物件已成交' } });
     return d;
   });
+  await audit(req, 'create', 'deal', deal.id, `${listing.code} ${listing.title}`, {
+    成交價: [null, price], 服務費: [null, sellerFee + buyerFee], 業績分配: [null, splitText(deal.splits)],
+  });
   const limit = feeLimit(listing.dealType, price);
   res.status(201).json({
     ...deal,
@@ -339,7 +354,7 @@ export async function createDeal(req: AuthRequest, res: Response) {
 }
 
 export async function updateDeal(req: AuthRequest, res: Response) {
-  const cur = await prisma.deal.findFirst({ where: { id: req.params.id, ...scopeDeals(req) }, include: { listing: true } });
+  const cur = await prisma.deal.findFirst({ where: { id: req.params.id, ...scopeDeals(req) }, include: { listing: true, splits: { include: { user: { select: { name: true } } } } } });
   if (!cur) {
     res.status(404).json({ error: '找不到成交紀錄' });
     return;
@@ -399,6 +414,11 @@ export async function updateDeal(req: AuthRequest, res: Response) {
     }
     return d;
   });
+  const beforeSplits = splitText(cur.splits);
+  await audit(req, 'update', 'deal', cur.id, `${cur.listing.code} ${cur.listing.title}`, {
+    ...diff(cur, deal, ['price', 'signedAt', 'stage', 'sellerFee', 'buyerFee', 'clientId', 'note']),
+    ...(beforeSplits !== splitText(deal.splits) ? { splits: [beforeSplits, splitText(deal.splits)] } : {}),
+  });
   res.json(deal);
 }
 
@@ -412,7 +432,11 @@ export async function deleteDeal(req: AuthRequest, res: Response) {
     res.status(404).json({ error: '找不到成交紀錄' });
     return;
   }
+  const full = await prisma.deal.findUnique({ where: { id: cur.id }, include: { listing: true, splits: { include: { user: { select: { name: true } } } } } });
   await prisma.deal.delete({ where: { id: cur.id } });
+  await audit(req, 'delete', 'deal', cur.id, full ? `${full.listing.code} ${full.listing.title}` : null, {
+    成交價: [Number(cur.price), null], 服務費: [cur.sellerFee + cur.buyerFee, null], 業績分配: [full ? splitText(full.splits) : '', null],
+  });
   const others = await prisma.deal.count({ where: { listingId: cur.listingId, stage: { not: 'CANCELLED' } } });
   if (others === 0) await prisma.listing.updateMany({ where: { id: cur.listingId, status: 'CLOSED' }, data: { status: 'ACTIVE' } });
   res.json({ ok: true });

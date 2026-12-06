@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { prisma } from '../app';
 import { canSeeAllClients } from '../services/domain';
+import { audit, diff } from '../services/audit';
 import { startOfTodayTaipei, startOfMonthTaipei, DAY_MS, taipeiYMD } from '../utils/dates';
 
 // ── 總覽 ─────────────────────────────────────────────────────
@@ -128,7 +129,8 @@ export async function calendar(req: AuthRequest, res: Response) {
   const mine = !canSeeAllClients(req.role, req.permissions);
   const from = req.query.from ? new Date(String(req.query.from)) : startOfTodayTaipei();
   const to = req.query.to ? new Date(String(req.query.to)) : new Date(from.getTime() + 42 * DAY_MS);
-  const [showings, followUps, mandates] = await Promise.all([
+  const allProspects = req.role === 'ADMIN' || (req.permissions ?? []).includes('clients_all');
+  const [showings, followUps, mandates, prospects] = await Promise.all([
     prisma.showing.findMany({
       where: { storeId, scheduledAt: { gte: from, lt: to }, status: { not: 'CANCELLED' }, ...(mine ? { OR: [{ agentId: me }, { client: { agentId: me } }] } : {}) },
       include: { listing: { select: { id: true, code: true, title: true } }, client: { select: { id: true, name: true } }, agent: { select: { name: true } } },
@@ -141,15 +143,22 @@ export async function calendar(req: AuthRequest, res: Response) {
       where: { storeId, status: { in: ['ACTIVE', 'NEGOTIATING', 'DEVELOPING'] }, mandateEnd: { gte: from, lt: to } },
       select: { id: true, code: true, title: true, mandateEnd: true },
     }),
+    prisma.prospect.findMany({
+      where: { storeId, status: { in: ['NEW', 'CONTACTING', 'VISITED'] }, nextAt: { gte: from, lt: to }, ...(allProspects ? {} : { agentId: me }) },
+      select: { id: true, ownerName: true, address: true, community: true, nextAt: true, agent: { select: { name: true } } },
+    }),
   ]);
   res.json([
     ...showings.map((s) => ({
       type: 'showing', id: s.id, at: s.scheduledAt, status: s.status,
       title: `帶看 ${s.listing.code} ${s.listing.title}`, sub: `${s.client.name}${s.agent ? `・${s.agent.name}` : ''}`,
       listingId: s.listing.id, clientId: s.client.id,
+      // 行事曆上直接修改用
+      showing: { id: s.id, status: s.status, scheduledAt: s.scheduledAt, agentId: s.agentId, interest: s.interest, feedback: s.feedback, listing: s.listing, client: s.client, agent: s.agent },
     })),
     ...followUps.map((c) => ({ type: 'followup', id: c.id, at: c.nextFollowUpAt, title: `追蹤 ${c.name}（${c.grade}）`, clientId: c.id })),
     ...mandates.map((l) => ({ type: 'mandate', id: l.id, at: l.mandateEnd, title: `委託到期 ${l.code} ${l.title}`, listingId: l.id })),
+    ...prospects.map((p) => ({ type: 'prospect', id: p.id, at: p.nextAt, title: `開發 ${p.ownerName}`, sub: [p.community || p.address, p.agent?.name].filter(Boolean).join('・'), prospectId: p.id })),
   ].sort((a, b) => new Date(a.at!).getTime() - new Date(b.at!).getTime()));
 }
 
@@ -204,7 +213,7 @@ export async function performance(req: AuthRequest, res: Response) {
 
 // ── 店家設定 ───────────────────────────────────────────────────
 export async function getStore(req: AuthRequest, res: Response) {
-  const u = await prisma.user.findUnique({ where: { id: req.userId! }, select: { storeName: true, name: true, phone: true } });
+  const u = await prisma.user.findUnique({ where: { id: req.userId! }, select: { storeName: true, name: true, phone: true, watermark: true, watermarkText: true } });
   res.json(u);
 }
 
@@ -213,8 +222,17 @@ export async function updateStore(req: AuthRequest, res: Response) {
     res.status(403).json({ error: '只有店長可以修改店家資料' });
     return;
   }
-  const storeName = String(req.body.storeName ?? '').trim().slice(0, 50) || null;
-  res.json(await prisma.user.update({ where: { id: req.userId! }, data: { storeName }, select: { storeName: true } }));
+  const b = req.body ?? {};
+  const data = {
+    storeName: b.storeName === undefined ? undefined : String(b.storeName ?? '').trim().slice(0, 50) || null,
+    watermark: typeof b.watermark === 'boolean' ? b.watermark : undefined,
+    watermarkText: b.watermarkText === undefined ? undefined : String(b.watermarkText ?? '').trim().slice(0, 30) || null,
+  };
+  const select = { storeName: true, watermark: true, watermarkText: true };
+  const before = await prisma.user.findUnique({ where: { id: req.userId! }, select });
+  const after = await prisma.user.update({ where: { id: req.userId! }, data, select });
+  await audit(req, 'update', 'store', req.userId!, '店家資料', diff(before, after, ['storeName', 'watermark', 'watermarkText']));
+  res.json(after);
 }
 
 // ── 對外物件頁（公開，不需登入）─────────────────────────────────────

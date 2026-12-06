@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth';
 import { prisma } from '../app';
 import { canSeeAllClients, matchScore } from '../services/domain';
+import { audit, diff } from '../services/audit';
 import { startOfTodayTaipei, DAY_MS } from '../utils/dates';
 
 const str = (v: unknown) => (v === undefined ? undefined : String(v ?? '').trim() || null);
@@ -49,7 +50,9 @@ export async function createOwner(req: AuthRequest, res: Response) {
     res.status(409).json({ error: `電話 ${f.phone} 已經是屋主「${dup.name}」`, duplicateId: dup.id });
     return;
   }
-  res.status(201).json(await prisma.owner.create({ data: { ...(f as any), storeId: req.userId! } }));
+  const owner = await prisma.owner.create({ data: { ...(f as any), storeId: req.userId! } });
+  await audit(req, 'create', 'owner', owner.id, owner.name);
+  res.status(201).json(owner);
 }
 
 export async function updateOwner(req: AuthRequest, res: Response) {
@@ -63,7 +66,9 @@ export async function updateOwner(req: AuthRequest, res: Response) {
     res.status(400).json({ error: '姓名與電話不能空白' });
     return;
   }
-  res.json(await prisma.owner.update({ where: { id: cur.id }, data: f as any }));
+  const owner = await prisma.owner.update({ where: { id: cur.id }, data: f as any });
+  await audit(req, 'update', 'owner', cur.id, cur.name, diff(cur, owner));
+  res.json(owner);
 }
 
 export async function deleteOwner(req: AuthRequest, res: Response) {
@@ -73,6 +78,7 @@ export async function deleteOwner(req: AuthRequest, res: Response) {
     return;
   }
   await prisma.owner.delete({ where: { id: cur.id } }); // 物件的 ownerId 會清空
+  await audit(req, 'delete', 'owner', cur.id, cur.name, { 電話: [cur.phone, null] });
   res.json({ ok: true });
 }
 
@@ -123,13 +129,19 @@ export async function listClients(req: AuthRequest, res: Response) {
     const s = String(q.q);
     where.OR = [{ name: { contains: s } }, { phone: { contains: s } }, { requirement: { contains: s } }, { note: { contains: s } }];
   }
-  const clients = await prisma.client.findMany({
+  const args = {
     where,
     include: { agent: { select: { id: true, name: true } }, _count: { select: { showings: true } } },
-    orderBy: [{ nextFollowUpAt: { sort: 'asc', nulls: 'last' } }, { updatedAt: 'desc' }],
-    take: 500,
-  });
-  res.json(clients);
+    orderBy: [{ nextFollowUpAt: { sort: 'asc' as const, nulls: 'last' as const } }, { updatedAt: 'desc' as const }],
+  };
+  if (!q.page) {
+    res.json(await prisma.client.findMany({ ...args, take: (req as any).exportAll ? 20000 : 500 }));
+    return;
+  }
+  const page = Math.max(1, Number(q.page) || 1);
+  const size = Math.min(100, Math.max(10, Number(q.size) || 30));
+  const [items, total] = await Promise.all([prisma.client.findMany({ ...args, skip: (page - 1) * size, take: size }), prisma.client.count({ where })]);
+  res.json({ items, total, page, size });
 }
 
 export async function getClient(req: AuthRequest, res: Response) {
@@ -168,6 +180,7 @@ export async function createClient(req: AuthRequest, res: Response) {
     if (ok) agentId = ok.id;
   }
   const client = await prisma.client.create({ data: { ...(f as any), storeId: req.userId!, agentId } });
+  await audit(req, 'create', 'client', client.id, client.name);
   res.status(201).json(client);
 }
 
@@ -193,7 +206,9 @@ export async function updateClient(req: AuthRequest, res: Response) {
     }
     agentId = ok?.id;
   }
-  res.json(await prisma.client.update({ where: { id: cur.id }, data: { ...(f as any), ...(agentId ? { agentId } : {}) } }));
+  const client = await prisma.client.update({ where: { id: cur.id }, data: { ...(f as any), ...(agentId ? { agentId } : {}) } });
+  await audit(req, 'update', 'client', cur.id, cur.name, diff(cur, client));
+  res.json(client);
 }
 
 export async function deleteClient(req: AuthRequest, res: Response) {
@@ -203,6 +218,7 @@ export async function deleteClient(req: AuthRequest, res: Response) {
     return;
   }
   await prisma.client.delete({ where: { id: cur.id } }); // 追蹤、帶看、出價一起刪；成交保留但不再連到客戶
+  await audit(req, 'delete', 'client', cur.id, cur.name, { 電話: [cur.phone, null], 等級: [cur.grade, null] });
   res.json({ ok: true });
 }
 

@@ -6,6 +6,10 @@ import dotenv from 'dotenv';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
+import crypto from 'crypto';
+import AdmZip from 'adm-zip';
+import ExcelJS from 'exceljs';
+import sharp from 'sharp';
 
 dotenv.config({ path: path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '.env') });
 const prisma = new PrismaClient();
@@ -46,7 +50,10 @@ async function cleanup() {
     const docs = await prisma.listingDocument.findMany({ where: { storeId }, select: { path: true } });
     for (const d of docs) fs.rmSync(path.join(DOC_DIR, path.basename(d.path)), { force: true });
     await prisma.prospect.deleteMany({ where: { storeId } });
+    await prisma.auditLog.deleteMany({ where: { storeId } });
     await prisma.deal.deleteMany({ where: { storeId } });
+    const ph = await prisma.listing.findMany({ where: { storeId }, select: { photos: true } });
+    for (const f of ph.flatMap((l) => l.photos)) if (f.startsWith('/uploads/listings/')) fs.rmSync(path.join(DOC_DIR, '..', '..', f), { force: true });
     await prisma.listing.deleteMany({ where: { storeId } });
     await prisma.client.deleteMany({ where: { storeId } });
     await prisma.owner.deleteMany({ where: { storeId } });
@@ -185,6 +192,62 @@ async function main() {
   const zb = Buffer.from(await zip.arrayBuffer());
   check(zip.status === 200 && zb[0] === 0x50 && zb[1] === 0x4b, '照片打包 zip');
   await call('DELETE', `/listings/${L1}/documents/${DOC}`, { token: T });
+
+  // ── 照片浮水印 ──
+  await call('PUT', '/settings/store', { token: T, body: { storeName: '煙霧不動產', watermark: true } });
+  check((await call('GET', '/settings/store', { token: T })).data?.watermark === true, '浮水印設定');
+  const wz = await fetch(`${BASE}/listings/${L1}/photos.zip`, { headers: { Authorization: `Bearer ${T}` } });
+  const wzip = new AdmZip(Buffer.from(await wz.arrayBuffer()));
+  check(decodeURIComponent(wz.headers.get('content-disposition') ?? '').includes('浮水印') && wzip.getEntries().every((e) => e.entryName.endsWith('.jpg')), '照片打包有浮水印（轉成 JPG）');
+  const rz = await fetch(`${BASE}/listings/${L1}/photos.zip?wm=0`, { headers: { Authorization: `Bearer ${T}` } });
+  check(!decodeURIComponent(rz.headers.get('content-disposition') ?? '').includes('浮水印'), '照片打包可下載原圖');
+  await call('PUT', '/settings/store', { token: S, body: { watermark: false }, expect: [403], label: '/settings/store (業務不能改)' });
+
+  // ── 委託書線上簽署 ──
+  await call('POST', `/listings/${L1}/mandate-signs`, { token: S, body: { start: '2026-12-10', end: '2026-12-01' }, expect: [400], label: '/mandate-signs (期間錯誤)' });
+  const MS = await call('POST', `/listings/${L1}/mandate-signs`, { token: S, body: { mandateType: 'EXCLUSIVE', start: '2026-12-06', end: '2027-03-05', price: 1888, feeRate: 4, extra: '含車位' } });
+  const mtok = MS.data?.token;
+  const mpub = await call('GET', `/public/mandate/${mtok}`, { label: '/public/mandate/:token' });
+  check(mpub.data?.clauses?.length >= 9 && mpub.data?.status === 'PENDING' && !JSON.stringify(mpub.data).includes('floorPrice'), '簽署頁顯示條款（不含底價）');
+  await call('POST', `/public/mandate/${mtok}`, { body: { signerName: '王屋主', agreed: true }, expect: [400], label: '/public/mandate (沒簽名)' });
+  await call('POST', `/public/mandate/${mtok}`, { body: { signerName: '王屋主', agreed: true, idNo: 'X123', signature: 'x' }, expect: [400], label: '/public/mandate (身分證格式)' });
+  const sigPng = await sharp(crypto.randomBytes(240 * 80 * 4), { raw: { width: 240, height: 80, channels: 4 } }).png().toBuffer();
+  const SIG = `data:image/png;base64,${sigPng.toString('base64')}`;
+  await call('POST', `/public/mandate/${mtok}`, { body: { signerName: '王屋主', agreed: true, idNo: 'a123456789', signature: SIG }, label: '/public/mandate/:token (簽署)' });
+  await call('POST', `/public/mandate/${mtok}`, { body: { signerName: '王屋主', agreed: true, signature: SIG }, expect: [409], label: '/public/mandate (不能重簽)' });
+  const signedL = (await call('GET', `/listings/${L1}`, { token: T })).data;
+  const mdoc = (await call('GET', `/listings/${L1}/documents`, { token: T })).data?.find((d) => d.kind === '委託書' && d.name?.includes('線上簽署'));
+  check(mdoc && signedL.mandateType === 'EXCLUSIVE' && Number(signedL.price) === 1888, '簽好自動歸檔＋物件委託資料同步');
+  const mpdf = await fetch(`${BASE}/listings/${L1}/documents/${mdoc?.id}/file`, { headers: { Authorization: `Bearer ${T}` } });
+  check(mpdf.status === 200 && Buffer.from(await mpdf.arrayBuffer()).subarray(0, 4).toString() === '%PDF', '委託書 PDF 可下載');
+  const opdf = await fetch(`${BASE}/public/mandate/${mtok}/pdf`);
+  check(opdf.status === 200, '屋主可下載副本');
+  const msl = (await call('GET', `/listings/${L1}/mandate-signs`, { token: T })).data;
+  check(msl?.[0]?.status === 'SIGNED' && msl[0].signerIdNo === 'A12****789', '簽署紀錄（身分證遮罩）');
+  const MS2 = await call('POST', `/listings/${L1}/mandate-signs`, { token: S, body: { start: '2027-03-06', end: '2027-06-05' } });
+  await call('DELETE', `/listings/${L1}/mandate-signs/${id(MS2)}`, { token: S });
+  await call('GET', `/public/mandate/${MS2.data?.token}`, { expect: [410], label: '/public/mandate (取消後失效)' });
+
+  // ── 匯出 Excel ──
+  for (const [p, sheetName, tok] of [['/listings/export.xlsx?status=open', '物件', S], ['/clients/export.xlsx', '客戶', T], ['/deals/export.xlsx', '成交', T], ['/reports/performance.xlsx', '業務業績', T]]) {
+    const r = await fetch(BASE + p, { headers: { Authorization: `Bearer ${tok}` } });
+    const wb = new ExcelJS.Workbook();
+    let rows = -1;
+    try { await wb.xlsx.load(Buffer.from(await r.arrayBuffer())); rows = wb.getWorksheet(sheetName)?.rowCount ?? -1; } catch { /* */ }
+    check(r.status === 200 && rows >= 2, `匯出 ${p}`, `${r.status} ${rows}列`);
+  }
+  check((await fetch(`${BASE}/listings/export.xlsx`)).status === 401, '匯出需登入');
+
+  // ── 分頁 ──
+  const pg = (await call('GET', '/listings?page=1&size=6&status=all', { token: T })).data;
+  check(Array.isArray(pg?.items) && pg.total >= 2 && typeof pg.items[0]?.score === 'number', '物件分頁＋完整度');
+  const pc = (await call('GET', '/clients?page=1&size=10&status=', { token: T })).data;
+  check(Array.isArray(pc?.items) && pc.total >= 1, '客戶分頁');
+
+  // ── 修改紀錄 ──
+  const au = (await call('GET', '/audit?size=100', { token: T })).data;
+  check(au?.items?.some((a) => a.action === 'sign' && a.entity === 'mandate') && au.items.some((a) => a.entity === 'listing' && a.action === 'create'), '修改紀錄（含屋主簽署）');
+  await call('GET', '/audit', { token: S, expect: [403], label: '/audit (業務不能看)' });
 
   // ── 實價登錄 ──
   const rps = await call('GET', '/realprice/status', { token: T });

@@ -2,7 +2,7 @@
 // 策略：App Shell 走 cache-first（安裝時預快取），API 一律 network-only。
 // 帳務資料不做離線快取——顯示過期的餘額或收款狀態比顯示不出來更危險。
 
-const VERSION = 'agentmate-v1';
+const VERSION = 'agentmate-v2';
 const SHELL = [
   '/',
   '/manifest.webmanifest',
@@ -39,6 +39,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   // API 不快取：寧可轉圈也不要拿舊帳務數字給使用者看
   if (url.pathname.startsWith('/api/')) return;
+  // 獨立的靜態頁（系統介紹 intro.html）不經過 SW，以免被當成 App Shell 存起來
+  if (url.pathname.endsWith('.html') && url.pathname !== '/index.html') return;
 
   // 導覽請求走 network-first，離線時退回快取的 App Shell（SPA 由前端路由接手）
   if (request.mode === 'navigate') {

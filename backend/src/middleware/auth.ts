@@ -10,6 +10,8 @@ export interface AuthRequest extends Request {
   authUserId?: string;
   role?: 'ADMIN' | 'STAFF';
   permissions?: string[];
+  /** 登入者姓名（修改紀錄用） */
+  userName?: string;
 }
 
 export async function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
@@ -32,7 +34,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
 
   const user = await prisma.user.findUnique({
     where: { id: payload.userId },
-    select: { id: true, role: true, ownerId: true, permissions: true, active: true },
+    select: { id: true, name: true, role: true, ownerId: true, permissions: true, active: true },
   });
   if (!user || !user.active) {
     res.status(401).json({ error: user ? '此帳號已停用' : 'Invalid token' });
@@ -43,6 +45,7 @@ export async function requireAuth(req: AuthRequest, res: Response, next: NextFun
   req.userId = user.role === 'STAFF' && user.ownerId ? user.ownerId : user.id;
   req.role = user.role;
   req.permissions = user.permissions;
+  req.userName = user.name;
 
   if (user.role === 'STAFF') {
     const module = moduleForPath(req.path);

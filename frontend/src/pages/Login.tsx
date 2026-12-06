@@ -66,6 +66,7 @@ export default function Login() {
               {loading ? '登入中...' : '登入'}
             </button>
           </form>
+          <a href="/intro.html" target="_blank" rel="noreferrer" className="block text-center text-xs text-gray-400 hover:text-brand mt-4">第一次使用？看系統介紹與操作說明 →</a>
         </div>
       </div>
     </div>

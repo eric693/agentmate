@@ -29,6 +29,7 @@ export function moduleOfRoute(path: string): string | null {
 }
 
 export function canRoute(user: User | null, path: string) {
+  if (path.startsWith('/audit')) return isAdmin(user);
   if (path.startsWith('/accounts') || path.startsWith('/settings')) return !!user; // 個人電話、LINE 綁定每個人都要能設
   const m = moduleOfRoute(path);
   return m ? can(user, m) : true;

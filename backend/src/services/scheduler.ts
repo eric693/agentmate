@@ -4,11 +4,13 @@ import { config } from '../config';
 import { sendAgentOrStore, sendUserMessage } from './lineService';
 import { startOfTodayTaipei, DAY_MS, fmtTaipei } from '../utils/dates';
 import { allStoreCities, startImport } from './realPriceService';
+import { cleanupOrphanFiles } from './cleanup';
 
 // 自動提醒（LINE 推播給負責業務，業務沒綁就給店長）：
 //   每 10 分鐘：2 小時內的帶看提醒
 //   每天 09:00：委託到期（30/14/7/1 天前）、委託過期自動標「委託到期」、出價逾期、今日要追蹤的客戶與開發
-//   每月 2、12、22 日 04:30：更新實價登錄（內政部每 10 天更新一次）
+//   每月 2、12、22 日 04:30：更新實價登錄（內政部每 10 天更新一次，含本期最新資料）
+//   每天 03:40：清掉沒用到的照片與文件檔
 
 /** 同一件事只通知一次 */
 async function once(key: string) {
@@ -113,5 +115,6 @@ export function startScheduler() {
   const run = (name: string, fn: () => Promise<unknown>) => () => fn().catch((e) => console.error(`[scheduler] ${name}`, e));
   cron.schedule('*/10 * * * *', run('showings', () => remindShowings()), { timezone: 'Asia/Taipei' });
   cron.schedule('0 9 * * *', run('daily', () => dailyJobs()), { timezone: 'Asia/Taipei' });
+  cron.schedule('40 3 * * *', run('cleanup', () => cleanupOrphanFiles(prisma)), { timezone: 'Asia/Taipei' });
   cron.schedule('30 4 2,12,22 * *', run('realprice', async () => { const c = await allStoreCities(); if (c.length) startImport(c, 3); }), { timezone: 'Asia/Taipei' });
 }

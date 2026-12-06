@@ -29,6 +29,8 @@ model User {
   lastLoginAt     DateTime?
   storeName       String? // 店名（店長填，顯示在分享頁）
   realPriceCities String[]  @default([]) // 店長設定：要匯入實價登錄的縣市（空 = 依物件縣市）
+  watermark       Boolean   @default(true) // 照片打包下載時印上浮水印
+  watermarkText   String? // 浮水印文字（空 = 店名）
   createdAt       DateTime  @default(now())
   updatedAt       DateTime  @updatedAt
 
@@ -43,6 +45,7 @@ model User {
   prospects     Prospect[]        @relation("ProspectAgent")
   prospectLogs  ProspectLog[]
   documents     ListingDocument[]
+  mandateSigns  MandateSign[]
   offers        Offer[]
   dealSplits    DealSplit[]
   keyLogs       KeyLog[]
@@ -177,6 +180,7 @@ model Listing {
   priceLogs PriceLog[]
   documents ListingDocument[]
   prospects Prospect[]
+  mandateSigns MandateSign[]
 
   @@unique([storeId, code])
   @@index([storeId, status])
@@ -489,4 +493,47 @@ model RealPrice {
 
   @@index([city, district, kind, transDate])
   @@index([road])
+}
+
+// ══ 修改紀錄：誰在什麼時候改了什麼（業績、價格有爭議時查得到）══
+model AuditLog {
+  id        String   @id @default(cuid())
+  storeId   String
+  userId    String?
+  userName  String?
+  action    String   // create / update / delete
+  entity    String   // listing / client / owner / deal / offer / showing / prospect / document / user
+  entityId  String
+  label     String?  // 例：S0001 南京首璽
+  changes   Json?    // { 欄位: [舊值, 新值] }
+  createdAt DateTime @default(now())
+
+  @@index([storeId, createdAt])
+  @@index([entity, entityId])
+}
+
+/// 委託書線上簽署：業務產生連結 → 屋主手機開啟簽名 → 自動產生 PDF 存入物件文件
+model MandateSign {
+  id          String    @id @default(cuid())
+  storeId     String
+  listingId   String
+  token       String    @unique
+  status      String    @default("PENDING") // PENDING 待簽 / SIGNED 已簽 / CANCELLED 已取消
+  terms       Json // 委託條件快照（委託種類、期間、價格、服務費、屋主資料…）
+  ownerName   String
+  ownerPhone  String?
+  signerName  String?
+  signerIdNo  String? // 身分證字號（只存遮罩後的）
+  signedAt    DateTime?
+  signIp      String?
+  signUa      String?
+  documentId  String?
+  createdById String?
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+
+  listing   Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  createdBy User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([listingId])
 }

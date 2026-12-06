@@ -6,6 +6,8 @@ import crypto from 'crypto';
 import AdmZip from 'adm-zip';
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
+import { audit } from '../services/audit';
+import { watermark, watermarkTextOf } from '../services/watermark';
 import { prisma, UPLOAD_DIR } from '../app';
 
 export const DOC_DIR = path.resolve(__dirname, '../../private/docs');
@@ -58,6 +60,7 @@ export async function uploadDocument(req: AuthRequest, res: Response) {
     data: { storeId: req.userId!, listingId: l.id, kind, name, path: file, size: buf.length, mime: m[1], note: String(req.body.note ?? '').trim() || null, uploadedById: req.authUserId! },
     include: { uploadedBy: { select: { name: true } } },
   });
+  await audit(req, 'create', 'document', doc.id, `${l.code} ${doc.kind}`, { 檔名: [null, doc.name] });
   res.status(201).json(doc);
 }
 
@@ -102,6 +105,7 @@ export async function deleteDocument(req: AuthRequest, res: Response) {
     return;
   }
   await prisma.listingDocument.delete({ where: { id: d.id } });
+  await audit(req, 'delete', 'document', d.id, d.kind, { 檔名: [d.name, null] });
   fs.rmSync(path.join(DOC_DIR, path.basename(d.path)), { force: true });
   res.json({ ok: true });
 }
@@ -113,17 +117,29 @@ export async function photosZip(req: AuthRequest, res: Response) {
     res.status(404).json({ error: '找不到物件' });
     return;
   }
+  // 店家有開浮水印就印上店名（?wm=0 可下載原圖）
+  const store = await prisma.user.findUnique({ where: { id: req.userId! }, select: { watermark: true, watermarkText: true, storeName: true } });
+  const text = req.query.wm === '0' ? null : watermarkTextOf(store);
   const zip = new AdmZip();
-  l.photos.forEach((p, i) => {
+  let i = 0;
+  for (const p of l.photos) {
     const file = path.join(UPLOAD_DIR, p.replace(/^\/uploads\//, ''));
-    if (!file.startsWith(UPLOAD_DIR) || !fs.existsSync(file)) return;
-    zip.addFile(`${l.code}-${String(i + 1).padStart(2, '0')}${path.extname(file)}`, fs.readFileSync(file));
-  });
+    if (!file.startsWith(UPLOAD_DIR) || !fs.existsSync(file)) continue;
+    const name = `${l.code}-${String(++i).padStart(2, '0')}`;
+    const raw = fs.readFileSync(file);
+    if (text) {
+      try {
+        zip.addFile(`${name}.jpg`, await watermark(raw, text));
+        continue;
+      } catch { /* 讀不了的格式就放原圖 */ }
+    }
+    zip.addFile(`${name}${path.extname(file)}`, raw);
+  }
   if (!zip.getEntries().length) {
     res.status(400).json({ error: '這個物件還沒有照片' });
     return;
   }
   res.setHeader('Content-Type', 'application/zip');
-  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${l.code}-${l.title}-照片.zip`)}`);
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${l.code}-${l.title}-照片${text ? '（浮水印）' : ''}.zip`)}`);
   res.send(zip.toBuffer());
 }

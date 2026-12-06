@@ -5,6 +5,7 @@ import { Prisma } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth';
 import { prisma } from '../app';
 import { nextListingCode } from '../services/domain';
+import { audit, diff } from '../services/audit';
 import { startOfTodayTaipei, DAY_MS } from '../utils/dates';
 
 const STATUSES = ['NEW', 'CONTACTING', 'VISITED', 'SIGNED', 'LOST'];
@@ -88,6 +89,7 @@ export async function createProspect(req: AuthRequest, res: Response) {
     data: { ...(f as any), ownerName: f.ownerName, storeId: req.userId!, agentId: agent.id, status: f.status ?? 'NEW' },
     include,
   });
+  await audit(req, 'create', 'prospect', p.id, p.ownerName);
   res.status(201).json(p);
 }
 
@@ -107,7 +109,9 @@ export async function updateProspect(req: AuthRequest, res: Response) {
     res.status(400).json({ error: '找不到這位業務' });
     return;
   }
-  res.json(await prisma.prospect.update({ where: { id: cur.id }, data: { ...(f as any), agentId: agent?.id }, include }));
+  const updated = await prisma.prospect.update({ where: { id: cur.id }, data: { ...(f as any), agentId: agent?.id }, include });
+  await audit(req, 'update', 'prospect', cur.id, cur.ownerName, diff(cur, updated, ['ownerName', 'phone', 'address', 'expectedPrice', 'status', 'source', 'agentId', 'nextAt', 'note']));
+  res.json(updated);
 }
 
 export async function deleteProspect(req: AuthRequest, res: Response) {
@@ -117,6 +121,7 @@ export async function deleteProspect(req: AuthRequest, res: Response) {
     return;
   }
   await prisma.prospect.delete({ where: { id: cur.id } });
+  await audit(req, 'delete', 'prospect', cur.id, cur.ownerName, { 狀態: [cur.status, null] });
   res.json({ ok: true });
 }
 
@@ -210,6 +215,7 @@ export async function convertProspect(req: AuthRequest, res: Response) {
         await tx.prospect.update({ where: { id: p.id }, data: { status: 'SIGNED', listingId: l.id } });
         return l;
       });
+      await audit(req, 'create', 'listing', listing.id, `${listing.code} ${listing.title}`, { 來源: [null, `開發紀錄：${p.ownerName}`] });
       res.status(201).json({ listingId: listing.id, code: listing.code, ownerId: owner.id });
       return;
     } catch (e) {

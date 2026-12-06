@@ -11,6 +11,7 @@ exports.deleteUser = deleteUser;
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
 const app_1 = require("../app");
 const permissions_1 = require("../middleware/permissions");
+const audit_1 = require("../services/audit");
 const authController_1 = require("./authController");
 const userSelect = {
     id: true, email: true, name: true, phone: true, role: true, permissions: true, active: true, lastLoginAt: true, createdAt: true,
@@ -61,6 +62,7 @@ async function createUser(req, res) {
         },
         select: userSelect,
     });
+    await (0, audit_1.audit)(req, 'create', 'user', user.id, user.name, { 權限: [null, user.permissions] });
     res.status(201).json(user);
 }
 /** 編輯員工：帳號、姓名、權限、啟用狀態、重設密碼 */
@@ -98,6 +100,7 @@ async function updateUser(req, res) {
         },
         select: userSelect,
     });
+    await (0, audit_1.audit)(req, 'update', 'user', target.id, target.name, { ...(0, audit_1.diff)(target, updated, ['email', 'name', 'phone', 'permissions', 'active']), ...(password ? { 密碼: ['', '已重設'] } : {}) });
     res.json(updated);
 }
 async function deleteUser(req, res) {
@@ -107,5 +110,6 @@ async function deleteUser(req, res) {
         return;
     }
     await app_1.prisma.user.delete({ where: { id: target.id } });
+    await (0, audit_1.audit)(req, 'delete', 'user', target.id, target.name, { 帳號: [target.email, null] });
     res.json({ ok: true });
 }

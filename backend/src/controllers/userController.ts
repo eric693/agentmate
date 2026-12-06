@@ -4,6 +4,7 @@ import bcrypt from 'bcryptjs';
 import { AuthRequest } from '../middleware/auth';
 import { prisma } from '../app';
 import { MODULES, sanitizePermissions, DEFAULT_STAFF_MODULES } from '../middleware/permissions';
+import { audit, diff } from '../services/audit';
 import { normalizeAccount } from './authController';
 
 const userSelect = {
@@ -51,6 +52,7 @@ export async function createUser(req: AuthRequest, res: Response) {
     },
     select: userSelect,
   });
+  await audit(req, 'create', 'user', user.id, user.name, { 權限: [null, user.permissions] });
   res.status(201).json(user);
 }
 
@@ -79,6 +81,7 @@ export async function updateUser(req: AuthRequest, res: Response) {
     },
     select: userSelect,
   });
+  await audit(req, 'update', 'user', target.id, target.name, { ...diff(target, updated, ['email', 'name', 'phone', 'permissions', 'active']), ...(password ? { 密碼: ['', '已重設'] } : {}) });
   res.json(updated);
 }
 
@@ -86,5 +89,6 @@ export async function deleteUser(req: AuthRequest, res: Response) {
   const target = await prisma.user.findFirst({ where: { id: req.params.id, ownerId: req.authUserId! } });
   if (!target) { res.status(404).json({ error: '找不到帳號' }); return; }
   await prisma.user.delete({ where: { id: target.id } });
+  await audit(req, 'delete', 'user', target.id, target.name, { 帳號: [target.email, null] });
   res.json({ ok: true });
 }

@@ -15,6 +15,7 @@ exports.deleteFollowUp = deleteFollowUp;
 exports.clientMatches = clientMatches;
 const app_1 = require("../app");
 const domain_1 = require("../services/domain");
+const audit_1 = require("../services/audit");
 const dates_1 = require("../utils/dates");
 const str = (v) => (v === undefined ? undefined : String(v ?? '').trim() || null);
 const dec = (v) => (v === undefined ? undefined : v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
@@ -57,7 +58,9 @@ async function createOwner(req, res) {
         res.status(409).json({ error: `電話 ${f.phone} 已經是屋主「${dup.name}」`, duplicateId: dup.id });
         return;
     }
-    res.status(201).json(await app_1.prisma.owner.create({ data: { ...f, storeId: req.userId } }));
+    const owner = await app_1.prisma.owner.create({ data: { ...f, storeId: req.userId } });
+    await (0, audit_1.audit)(req, 'create', 'owner', owner.id, owner.name);
+    res.status(201).json(owner);
 }
 async function updateOwner(req, res) {
     const cur = await app_1.prisma.owner.findFirst({ where: { id: req.params.id, storeId: req.userId } });
@@ -70,7 +73,9 @@ async function updateOwner(req, res) {
         res.status(400).json({ error: '姓名與電話不能空白' });
         return;
     }
-    res.json(await app_1.prisma.owner.update({ where: { id: cur.id }, data: f }));
+    const owner = await app_1.prisma.owner.update({ where: { id: cur.id }, data: f });
+    await (0, audit_1.audit)(req, 'update', 'owner', cur.id, cur.name, (0, audit_1.diff)(cur, owner));
+    res.json(owner);
 }
 async function deleteOwner(req, res) {
     const cur = await app_1.prisma.owner.findFirst({ where: { id: req.params.id, storeId: req.userId } });
@@ -79,6 +84,7 @@ async function deleteOwner(req, res) {
         return;
     }
     await app_1.prisma.owner.delete({ where: { id: cur.id } }); // 物件的 ownerId 會清空
+    await (0, audit_1.audit)(req, 'delete', 'owner', cur.id, cur.name, { 電話: [cur.phone, null] });
     res.json({ ok: true });
 }
 // ══ 客戶 ═════════════════════════════════════════════════════
@@ -130,13 +136,19 @@ async function listClients(req, res) {
         const s = String(q.q);
         where.OR = [{ name: { contains: s } }, { phone: { contains: s } }, { requirement: { contains: s } }, { note: { contains: s } }];
     }
-    const clients = await app_1.prisma.client.findMany({
+    const args = {
         where,
         include: { agent: { select: { id: true, name: true } }, _count: { select: { showings: true } } },
         orderBy: [{ nextFollowUpAt: { sort: 'asc', nulls: 'last' } }, { updatedAt: 'desc' }],
-        take: 500,
-    });
-    res.json(clients);
+    };
+    if (!q.page) {
+        res.json(await app_1.prisma.client.findMany({ ...args, take: req.exportAll ? 20000 : 500 }));
+        return;
+    }
+    const page = Math.max(1, Number(q.page) || 1);
+    const size = Math.min(100, Math.max(10, Number(q.size) || 30));
+    const [items, total] = await Promise.all([app_1.prisma.client.findMany({ ...args, skip: (page - 1) * size, take: size }), app_1.prisma.client.count({ where })]);
+    res.json({ items, total, page, size });
 }
 async function getClient(req, res) {
     const c = await app_1.prisma.client.findFirst({
@@ -174,6 +186,7 @@ async function createClient(req, res) {
             agentId = ok.id;
     }
     const client = await app_1.prisma.client.create({ data: { ...f, storeId: req.userId, agentId } });
+    await (0, audit_1.audit)(req, 'create', 'client', client.id, client.name);
     res.status(201).json(client);
 }
 async function updateClient(req, res) {
@@ -198,7 +211,9 @@ async function updateClient(req, res) {
         }
         agentId = ok?.id;
     }
-    res.json(await app_1.prisma.client.update({ where: { id: cur.id }, data: { ...f, ...(agentId ? { agentId } : {}) } }));
+    const client = await app_1.prisma.client.update({ where: { id: cur.id }, data: { ...f, ...(agentId ? { agentId } : {}) } });
+    await (0, audit_1.audit)(req, 'update', 'client', cur.id, cur.name, (0, audit_1.diff)(cur, client));
+    res.json(client);
 }
 async function deleteClient(req, res) {
     const cur = await findClient(req, req.params.id);
@@ -207,6 +222,7 @@ async function deleteClient(req, res) {
         return;
     }
     await app_1.prisma.client.delete({ where: { id: cur.id } }); // 追蹤、帶看、出價一起刪；成交保留但不再連到客戶
+    await (0, audit_1.audit)(req, 'delete', 'client', cur.id, cur.name, { 電話: [cur.phone, null], 等級: [cur.grade, null] });
     res.json({ ok: true });
 }
 async function addFollowUp(req, res) {

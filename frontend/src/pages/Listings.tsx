@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Plus, Search, Building2, Eye, Handshake, KeyRound } from 'lucide-react';
 import api from '../api/client';
+import { exportXlsx } from '../lib/download';
 import { Listing } from '../types';
 import { Page } from '../components/Layout';
-import { Badge, Empty } from '../components/ui';
+import { Badge, Empty, ExportButton } from '../components/ui';
 import ListingForm from '../components/ListingForm';
 import { completeness, scoreCls } from '../lib/listingTools';
 import { LISTING_STATUS, PROPERTY_TYPES, daysUntil, layoutText, priceText } from '../lib/labels';
@@ -24,38 +25,45 @@ export default function Listings() {
   const [quality, setQuality] = useState('');
   const [sort, setSort] = useState('updated');
 
-  function load() {
-    setLoading(true);
-    const p = new URLSearchParams();
-    if (status) p.set('status', status);
-    if (dealType) p.set('dealType', dealType);
-    if (propertyType) p.set('propertyType', propertyType);
-    if (mine) p.set('agentId', 'me');
-    if (q.trim()) p.set('q', q.trim());
-    api.get(`/listings?${p}`).then((r) => setList(r.data)).finally(() => setLoading(false));
-  }
-  useEffect(() => {
-    const t = setTimeout(load, q ? 300 : 0);
-    return () => clearTimeout(t);
-  }, [status, dealType, propertyType, mine, q]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(1);
+  const [more, setMore] = useState(false);
 
-  const scored = list.map((l) => ({ l, score: completeness(l).score }));
-  const shown = scored
-    .filter(({ l, score }) => (quality === 'low' ? score < 80 : quality === 'nodoc' ? !(l as any).documents?.some((d: any) => d.kind === '委託書') : true))
-    .sort((a, b) => {
-      const pa = Number(a.l.price ?? 0), pb = Number(b.l.price ?? 0);
-      if (sort === 'priceDesc') return pb - pa;
-      if (sort === 'priceAsc') return pa - pb;
-      if (sort === 'score') return a.score - b.score;
-      if (sort === 'mandate') return (a.l.mandateEnd ? +new Date(a.l.mandateEnd) : Infinity) - (b.l.mandateEnd ? +new Date(b.l.mandateEnd) : Infinity);
-      return 0;
-    });
+  const filterKey = JSON.stringify([status, dealType, propertyType, mine, q, quality, sort]);
+  const lastKey = useRef(filterKey);
+  useEffect(() => {
+    // 篩選改變 → 回到第 1 頁（由下一輪載入）
+    if (lastKey.current !== filterKey) {
+      lastKey.current = filterKey;
+      if (page !== 1) { setPage(1); return; }
+    }
+    const t = setTimeout(() => {
+      if (page === 1) setLoading(true); else setMore(true);
+      const p = new URLSearchParams();
+      if (status) p.set('status', status);
+      if (dealType) p.set('dealType', dealType);
+      if (propertyType) p.set('propertyType', propertyType);
+      if (mine) p.set('agentId', 'me');
+      if (q.trim()) p.set('q', q.trim());
+      if (quality) p.set('quality', quality);
+      if (sort !== 'updated') p.set('sort', sort);
+      p.set('page', String(page));
+      p.set('size', '24');
+      api.get(`/listings?${p}`).then((r) => {
+        setTotal(r.data.total);
+        setList((x) => (page > 1 ? [...x, ...r.data.items] : r.data.items));
+      }).finally(() => { setLoading(false); setMore(false); });
+    }, q && page === 1 ? 300 : 0);
+    return () => clearTimeout(t);
+  }, [filterKey, page]);
+
+  const shown = list.map((l) => ({ l, score: (l as any).score ?? completeness(l).score }));
 
   return (
     <Page
       title="物件"
-      sub={`共 ${shown.length} 筆`}
-      actions={<button onClick={() => setShowAdd(true)} className="btn-primary text-sm flex items-center gap-1.5"><Plus className="w-4 h-4" />新增物件</button>}
+      sub={`共 ${total} 筆`}
+      actions={<><ExportButton onExport={() => exportXlsx('/listings/export.xlsx', { status, dealType, propertyType, agentId: mine ? 'me' : '', q: q.trim(), quality }, '物件清單')} /><button onClick={() => setShowAdd(true)} className="btn-primary text-sm flex items-center gap-1.5"><Plus className="w-4 h-4" />新增物件</button></>}
     >
       <div className="flex gap-1 overflow-x-auto mb-3 pb-1">
         {STATUS_TABS.map(([k, label]) => (
@@ -128,6 +136,9 @@ export default function Listings() {
             );
           })}
         </div>
+      )}
+      {!loading && list.length < total && (
+        <button onClick={() => setPage((n) => n + 1)} disabled={more} className="btn-secondary w-full mt-3 text-sm">{more ? '載入中…' : `載入更多（還有 ${total - list.length} 筆）`}</button>
       )}
 
       {showAdd && <ListingForm onClose={() => setShowAdd(false)} onSaved={(l) => { setShowAdd(false); navigate(`/listings/${l.id}`); }} />}
