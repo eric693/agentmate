@@ -226,6 +226,7 @@ export async function updateOffer(req: AuthRequest, res: Response) {
     include: offerInclude,
   });
   if (['REJECTED', 'WITHDRAWN', 'EXPIRED'].includes(offer.status)) await releaseListingIfIdle(cur.listingId);
+  else if (offer.status === 'PENDING') await prisma.listing.updateMany({ where: { id: cur.listingId, status: 'ACTIVE' }, data: { status: 'NEGOTIATING' } });
   await audit(req, 'update', 'offer', cur.id, `${offer.listing.code} ${offer.client.name}`, diff(cur, offer, ['price', 'counterPrice', 'deposit', 'validUntil', 'status', 'kind', 'agentId', 'note']));
   res.json(offer);
 }
@@ -243,6 +244,23 @@ export async function deleteOffer(req: AuthRequest, res: Response) {
 }
 
 // ══ 成交 ═════════════════════════════════════════════════════
+type Tx = Prisma.TransactionClient | typeof prisma;
+
+/** 物件、客戶狀態跟著成交紀錄走：還有有效（未解約）成交 → 已成交，否則回到委託中／追蹤中 */
+async function syncAfterDeal(tx: Tx, listingId: string, clientIds: (string | null | undefined)[]) {
+  const liveL = await tx.deal.count({ where: { listingId, stage: { not: 'CANCELLED' } } });
+  if (liveL > 0) await tx.listing.update({ where: { id: listingId }, data: { status: 'CLOSED' } });
+  else {
+    const pending = await tx.offer.count({ where: { listingId, status: 'PENDING' } });
+    await tx.listing.updateMany({ where: { id: listingId, status: 'CLOSED' }, data: { status: pending ? 'NEGOTIATING' : 'ACTIVE' } });
+  }
+  for (const id of new Set(clientIds.filter(Boolean) as string[])) {
+    const liveC = await tx.deal.count({ where: { clientId: id, stage: { not: 'CANCELLED' } } });
+    if (liveC > 0) await tx.client.update({ where: { id }, data: { status: 'CLOSED' } });
+    else await tx.client.updateMany({ where: { id, status: 'CLOSED' }, data: { status: 'ACTIVE' } });
+  }
+}
+
 const dealInclude = {
   listing: { select: { id: true, code: true, title: true, district: true, dealType: true, agentId: true } },
   client: { select: { id: true, name: true, phone: true } },
@@ -309,6 +327,10 @@ export async function createDeal(req: AuthRequest, res: Response) {
     res.status(400).json({ error: '找不到客戶' });
     return;
   }
+  if (listing.status === 'CLOSED' && (await prisma.deal.count({ where: { listingId: listing.id, stage: { not: 'CANCELLED' } } }))) {
+    res.status(409).json({ error: '這個物件已經有成交紀錄了；要重新成交（例：出租物件再出租）請先把物件狀態改回「委託中」' });
+    return;
+  }
   const price = Number(b.price);
   const signedAt = dateOrNull(b.signedAt) ?? new Date();
   if (!(price > 0)) {
@@ -365,13 +387,20 @@ export async function updateDeal(req: AuthRequest, res: Response) {
   const buyerFee = b.buyerFee !== undefined ? Math.max(0, Math.round(Number(b.buyerFee) || 0)) : cur.buyerFee;
   const feeChanged = sellerFee !== cur.sellerFee || buyerFee !== cur.buyerFee;
   let splits: Awaited<ReturnType<typeof buildSplits>> | undefined;
-  if (b.splits !== undefined || feeChanged) {
+  if (b.splits !== undefined) {
     try {
-      const existing = b.splits ?? (await prisma.dealSplit.findMany({ where: { dealId: cur.id } })).map((s) => ({ userId: s.userId, role: s.role, percent: Number(s.percent) }));
-      splits = await buildSplits(req, existing, sellerFee + buyerFee, [cur.listing.agentId ?? '', req.authUserId!]);
+      splits = await buildSplits(req, b.splits, sellerFee + buyerFee, [cur.listing.agentId ?? '', req.authUserId!]);
     } catch (e: any) {
       res.status(400).json({ error: e.message });
       return;
+    }
+  } else if (feeChanged) {
+    const total = sellerFee + buyerFee;
+    const rows = (await prisma.dealSplit.findMany({ where: { dealId: cur.id }, orderBy: { id: 'asc' } }))
+      .map((s) => ({ userId: s.userId as string, role: s.role, percent: Number(s.percent), amount: Math.round((total * Number(s.percent)) / 100) }));
+    if (rows.length) {
+      rows[0].amount += total - rows.reduce((t, r) => t + r.amount, 0);
+      splits = rows;
     }
   }
   let clientId: string | null | undefined;
@@ -407,10 +436,9 @@ export async function updateDeal(req: AuthRequest, res: Response) {
       },
       include: dealInclude,
     });
-    // 解約：物件回到委託中、客戶回到追蹤中
-    if (stage === 'CANCELLED' && cur.stage !== 'CANCELLED') {
-      await tx.listing.update({ where: { id: cur.listingId }, data: { status: 'ACTIVE' } });
-      if (cur.clientId) await tx.client.update({ where: { id: cur.clientId }, data: { status: 'ACTIVE' } });
+    // 解約／取消解約／換客戶：物件與客戶狀態重新對齊
+    if ((stage && stage !== cur.stage && (stage === 'CANCELLED' || cur.stage === 'CANCELLED')) || (clientId !== undefined && clientId !== cur.clientId)) {
+      await syncAfterDeal(tx, cur.listingId, [cur.clientId, d.clientId]);
     }
     return d;
   });
@@ -437,7 +465,6 @@ export async function deleteDeal(req: AuthRequest, res: Response) {
   await audit(req, 'delete', 'deal', cur.id, full ? `${full.listing.code} ${full.listing.title}` : null, {
     成交價: [Number(cur.price), null], 服務費: [cur.sellerFee + cur.buyerFee, null], 業績分配: [full ? splitText(full.splits) : '', null],
   });
-  const others = await prisma.deal.count({ where: { listingId: cur.listingId, stage: { not: 'CANCELLED' } } });
-  if (others === 0) await prisma.listing.updateMany({ where: { id: cur.listingId, status: 'CLOSED' }, data: { status: 'ACTIVE' } });
+  await syncAfterDeal(prisma, cur.listingId, [cur.clientId]);
   res.json({ ok: true });
 }

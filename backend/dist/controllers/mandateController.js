@@ -183,7 +183,8 @@ async function signMandateByToken(req, res) {
                 data: {
                     mandateType: t.mandateType, mandateStart: new Date(`${t.start}T00:00:00+08:00`), mandateEnd: new Date(`${t.end}T23:59:59+08:00`),
                     ...(t.price != null ? { price: t.price } : {}), ...(t.feeRate != null ? { sellerFeeRate: t.feeRate } : {}),
-                    ...(listing.status === 'DEVELOPING' ? { status: 'ACTIVE' } : {}),
+                    // 開發中、或委託到期後重新簽約 → 回到銷售中
+                    ...(listing.status === 'DEVELOPING' || listing.status === 'EXPIRED' ? { status: 'ACTIVE' } : {}),
                 },
             });
             if (t.price != null && listing.price != null && Number(listing.price) !== t.price) {
@@ -196,7 +197,7 @@ async function signMandateByToken(req, res) {
                 label: `${t.listingCode} ${t.title}`, changes: {
                     委託種類: [null, mandatePdf_1.MANDATE_TYPE_ZH[t.mandateType]], 委託期間: [null, `${t.start}～${t.end}`], 簽署人: [null, signerName],
                     ...(t.price != null && listing && Number(listing.price ?? NaN) !== t.price ? { 價格: [listing.price == null ? null : Number(listing.price), t.price] } : {}),
-                    ...(listing?.status === 'DEVELOPING' ? { 狀態: ['開發中', '銷售中'] } : {}),
+                    ...(listing?.status === 'DEVELOPING' ? { 狀態: ['開發中', '銷售中'] } : listing?.status === 'EXPIRED' ? { 狀態: ['委託到期', '銷售中'] } : {}),
                 },
             },
         }).catch(() => { });

@@ -225,6 +225,9 @@ async function updateListing(req, res) {
         return;
     }
     const priceChanged = f.price !== undefined && Number(cur.price ?? NaN) !== Number(f.price ?? NaN);
+    // 委託到期的物件把委託期限延到以後（狀態沒有另外改）→ 自動回到委託中
+    if (cur.status === 'EXPIRED' && (f.status === undefined || f.status === 'EXPIRED') && f.mandateEnd && f.mandateEnd.getTime() >= Date.now())
+        f.status = 'ACTIVE';
     const me = priceChanged ? await app_1.prisma.user.findUnique({ where: { id: req.authUserId }, select: { name: true } }) : null;
     const listing = await app_1.prisma.listing.update({
         where: { id: cur.id },
@@ -237,6 +240,10 @@ async function updateListing(req, res) {
         },
         include: listInclude,
     });
+    // 下架：還在議價的出價一併結束
+    if (listing.status === 'WITHDRAWN' && cur.status !== 'WITHDRAWN') {
+        await app_1.prisma.offer.updateMany({ where: { listingId: cur.id, status: 'PENDING' }, data: { status: 'REJECTED', note: '物件已下架' } });
+    }
     await (0, audit_1.audit)(req, 'update', 'listing', cur.id, `${cur.code} ${cur.title}`, (0, audit_1.diff)(cur, listing));
     res.json(listing);
 }
