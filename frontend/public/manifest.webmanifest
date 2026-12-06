@@ -1,12 +1,12 @@
 {
   "name": "AgentMate 房仲管理系統",
   "short_name": "AgentMate",
-  "description": "房仲物件、客戶、帶看、斡旋與成交業績管理系統",
+  "description": "房仲物件、客戶、帶看、出價、成交與業績管理系統",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#faf7f2",
+  "background_color": "#f5f0eb",
   "theme_color": "#1f4e79",
   "lang": "zh-TW",
   "categories": [
@@ -79,5 +79,5 @@
       ]
     }
   ],
-  "id": "/"
+  "id": "/agentmate"
 }

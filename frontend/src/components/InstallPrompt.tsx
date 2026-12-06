@@ -5,7 +5,7 @@ import { Download, X, Share } from 'lucide-react';
 // Android/Chrome 會給 beforeinstallprompt 事件，可直接叫出安裝視窗；
 // iOS Safari 沒有這個事件，只能教使用者用「分享 → 加入主畫面」。
 
-const DISMISS_KEY = 'pwa-install-dismissed';
+const DISMISS_KEY = 'agentmate-pwa-install-dismissed';
 
 export default function InstallPrompt() {
   const [deferred, setDeferred] = useState<any>(null);
@@ -61,7 +61,7 @@ export default function InstallPrompt() {
           <Download className="w-4 h-4 text-brand" />
         </div>
         <div className="flex-1 min-w-0">
-          <div className="font-semibold text-gray-800 text-sm">安裝 RentMate</div>
+          <div className="font-semibold text-gray-800 text-sm">安裝 AgentMate</div>
           {deferred ? (
             <>
               <p className="text-xs text-gray-500 mt-0.5 leading-relaxed">
