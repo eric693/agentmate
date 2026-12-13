@@ -35,6 +35,7 @@ import { downloadAuthed } from '../lib/download';
 // ── 一鍵刊登 ──────────────────────────────────────────────
 const PLATFORM_URL: Record<string, string> = {
   '591': 'https://www.591.com.tw/',
+  housefun: 'https://www.housefun.com.tw/',
   rakuya: 'https://www.rakuya.com.tw/',
   fb: 'https://www.facebook.com/',
 };
@@ -48,7 +49,7 @@ export function PostingModal({ l, onClose }: { l: any; onClose: () => void }) {
   return (
     <Modal title="一鍵刊登文案" onClose={onClose}>
       <div className="space-y-3">
-        <p className="text-xs text-gray-500">591、樂屋網沒有開放自動上架，系統幫你把各平台的標題、內文排好，照片也能一次打包下載，複製貼上就能刊登。打包的照片會自動印上店名浮水印，避免被別家盜用（店長可在「設定」修改或關閉）。</p>
+        <p className="text-xs text-gray-500">591、好房網、樂屋網都沒有開放給房仲系統自動上架的介面，系統幫你把各平台的標題、內文排好，照片也能一次打包下載，複製貼上就能刊登。打包的照片會自動印上店名浮水印，避免被別家盜用（店長可在「設定」修改或關閉）。</p>
         {c.score < 80 && <div className="text-xs bg-amber-50 text-amber-700 rounded-lg px-3 py-2">資料完整度 {c.score} 分，建議先補：{c.missing.slice(0, 3).map((m) => m.label).join('、')}</div>}
         <div className="flex gap-1 flex-wrap">
           {texts.map((x) => (

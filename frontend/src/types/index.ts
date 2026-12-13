@@ -20,8 +20,13 @@ export interface Owner {
   phone: string;
   phone2?: string | null;
   lineId?: string | null;
+  idNo?: string | null;
   address?: string | null;
+  city?: string | null;
+  district?: string | null;
   note?: string | null;
+  /** 同電話的客戶（同時也是買方／租方） */
+  asClient?: { id: string; dealType: DealType; status: string; mine: boolean } | null;
   listings?: { id: string; code: string; title: string; status: ListingStatus; dealType: DealType; mandateEnd: string | null }[];
 }
 
@@ -75,6 +80,13 @@ export interface Client {
   name: string;
   phone: string;
   lineId?: string | null;
+  idNo?: string | null;
+  address?: string | null;
+  city?: string | null;
+  district?: string | null;
+  guarantorName?: string | null;
+  guarantorPhone?: string | null;
+  guarantorIdNo?: string | null;
   source?: string | null;
   dealType: DealType;
   grade: 'A' | 'B' | 'C';
@@ -102,4 +114,21 @@ export interface TeamMember {
   id: string;
   name: string;
   role: 'ADMIN' | 'STAFF';
+}
+
+/** 追蹤／洽談紀錄（客戶、物件、帶看三邊共用） */
+export interface Note {
+  id: string;
+  clientId?: string | null;
+  listingId?: string | null;
+  showingId?: string | null;
+  userId?: string | null;
+  method?: string | null;
+  content: string;
+  nextAt?: string | null;
+  createdAt: string;
+  user?: { name: string } | null;
+  client?: { id: string; name: string } | null;
+  listing?: { id: string; code: string; title: string } | null;
+  showing?: { id: string; scheduledAt: string } | null;
 }

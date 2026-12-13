@@ -5,6 +5,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.remindShowings = remindShowings;
 exports.dailyJobs = dailyJobs;
+exports.smsRemindTomorrow = smsRemindTomorrow;
 exports.startScheduler = startScheduler;
 const node_cron_1 = __importDefault(require("node-cron"));
 const app_1 = require("../app");
@@ -13,11 +14,13 @@ const lineService_1 = require("./lineService");
 const dates_1 = require("../utils/dates");
 const realPriceService_1 = require("./realPriceService");
 const cleanup_1 = require("./cleanup");
+const showingSms_1 = require("./showingSms");
 // 自動提醒（LINE 推播給負責業務，業務沒綁就給店長）：
 //   每 10 分鐘：2 小時內的帶看提醒
 //   每天 09:00：委託到期（30/14/7/1 天前）、委託過期自動標「委託到期」、出價逾期、今日要追蹤的客戶與開發
 //   每月 2、12、22 日 04:30：更新實價登錄（內政部每 10 天更新一次，含本期最新資料）
 //   每天 03:40：清掉沒用到的照片與文件檔
+//   每天 18:00：明天的帶看發簡訊提醒客戶（店長在設定開啟才發）
 /** 同一件事只通知一次 */
 async function once(key) {
     try {
@@ -111,10 +114,32 @@ async function dailyJobs(now = new Date()) {
     }
     return result;
 }
+/** 每天 18:00：明天的帶看發簡訊提醒客戶（店長在設定開啟的店才發） */
+async function smsRemindTomorrow(now = new Date()) {
+    const tomorrow = new Date((0, dates_1.startOfTodayTaipei)(now).getTime() + dates_1.DAY_MS);
+    const list = await app_1.prisma.showing.findMany({
+        where: { status: 'SCHEDULED', scheduledAt: { gte: tomorrow, lt: new Date(tomorrow.getTime() + dates_1.DAY_MS) } },
+        include: { listing: true, client: true },
+    });
+    const stores = new Map();
+    let sent = 0;
+    for (const s of list) {
+        if (!stores.has(s.storeId))
+            stores.set(s.storeId, Boolean((await app_1.prisma.user.findUnique({ where: { id: s.storeId }, select: { smsShowingRemind: true } }))?.smsShowingRemind));
+        if (!stores.get(s.storeId))
+            continue;
+        if (!(await once(`sms-remind:${s.id}:${s.scheduledAt.toISOString()}`)))
+            continue;
+        if ((await (0, showingSms_1.smsShowingRemind)(s)).ok)
+            sent++;
+    }
+    return { sent };
+}
 function startScheduler() {
     const run = (name, fn) => () => fn().catch((e) => console.error(`[scheduler] ${name}`, e));
     node_cron_1.default.schedule('*/10 * * * *', run('showings', () => remindShowings()), { timezone: 'Asia/Taipei' });
     node_cron_1.default.schedule('0 9 * * *', run('daily', () => dailyJobs()), { timezone: 'Asia/Taipei' });
+    node_cron_1.default.schedule('0 18 * * *', run('sms-remind', () => smsRemindTomorrow()), { timezone: 'Asia/Taipei' });
     node_cron_1.default.schedule('40 3 * * *', run('cleanup', () => (0, cleanup_1.cleanupOrphanFiles)(app_1.prisma)), { timezone: 'Asia/Taipei' });
     node_cron_1.default.schedule('30 4 2,12,22 * *', run('realprice', async () => { const c = await (0, realPriceService_1.allStoreCities)(); if (c.length)
         (0, realPriceService_1.startImport)(c, 3); }), { timezone: 'Asia/Taipei' });

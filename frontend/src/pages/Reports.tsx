@@ -4,6 +4,7 @@ import api from '../api/client';
 import { Page } from '../components/Layout';
 import { ExportButton } from '../components/ui';
 import { exportXlsx } from '../lib/download';
+import TrendChart from '../components/TrendChart';
 import { DEAL_STAGES, fmtDate, money, priceText, toDateInput } from '../lib/labels';
 
 function monthRange(offset: number) {
@@ -68,6 +69,7 @@ export default function Reports() {
               </tbody>
             </table>
           </div>
+          <div className="mt-6"><TrendChart mode="team" /></div>
           <h2 className="font-semibold text-gray-700 mt-6 mb-2">成交明細</h2>
           {data.deals.length === 0 ? <div className="text-sm text-gray-400">這段期間沒有成交</div> : (
             <div className="bg-white rounded-2xl border border-gray-100 divide-y divide-gray-50 text-sm">

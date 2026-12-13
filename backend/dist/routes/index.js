@@ -44,9 +44,16 @@ router.delete('/line/binding', auth_1.requireAuth, lineController_1.unbindMe);
 router.get('/dashboard', auth_1.requireAuth, overviewController_1.dashboard);
 router.get('/calendar', auth_1.requireAuth, overviewController_1.calendar);
 router.get('/reports/performance', auth_1.requireAuth, overviewController_1.performance);
+router.get('/reports/trend', auth_1.requireAuth, overviewController_1.performanceTrend);
+// 個人業績趨勢（不需「業績報表」權限，只看自己）
+router.get('/me/trend', auth_1.requireAuth, (req, res, next) => { req.selfOnly = true; return (0, overviewController_1.performanceTrend)(req, res).catch(next); });
+router.get('/notifications', auth_1.requireAuth, overviewController_1.notifications);
 router.get('/reports/performance.xlsx', auth_1.requireAuth, exportController_1.exportPerformance);
 router.get('/settings/store', auth_1.requireAuth, overviewController_1.getStore);
 router.put('/settings/store', auth_1.requireAuth, overviewController_1.updateStore);
+// ── 簡訊 ──
+router.post('/sms', auth_1.requireAuth, overviewController_1.sendSmsManual);
+router.get('/sms/logs', auth_1.requireAuth, overviewController_1.listSmsLogs);
 // ── 物件 ──
 router.get('/listings', auth_1.requireAuth, listingController_1.listListings);
 router.get('/listings/export.xlsx', auth_1.requireAuth, exportController_1.exportListings);
@@ -59,6 +66,8 @@ router.post('/listings/:id/share', auth_1.requireAuth, listingController_1.regen
 router.post('/listings/:id/key/out', auth_1.requireAuth, listingController_1.keyOut);
 router.post('/listings/:id/key/return', auth_1.requireAuth, listingController_1.keyReturn);
 router.get('/listings/:id/matches', auth_1.requireAuth, listingController_1.listingMatches);
+router.get('/listings/:id/notes', auth_1.requireAuth, peopleController_1.listingNotes);
+router.post('/listings/:id/notes', auth_1.requireAuth, peopleController_1.addListingNote);
 router.get('/listings/:id/realprice', auth_1.requireAuth, realPriceController_1.listingRealPrice);
 router.get('/listings/:id/photos.zip', auth_1.requireAuth, documentController_1.photosZip);
 router.get('/listings/:id/documents', auth_1.requireAuth, documentController_1.listDocuments);
@@ -91,6 +100,7 @@ router.get('/owners', auth_1.requireAuth, peopleController_1.listOwners);
 router.post('/owners', auth_1.requireAuth, peopleController_1.createOwner);
 router.put('/owners/:id', auth_1.requireAuth, peopleController_1.updateOwner);
 router.delete('/owners/:id', auth_1.requireAuth, peopleController_1.deleteOwner);
+router.get('/regions', auth_1.requireAuth, peopleController_1.listRegions);
 // ── 客戶 ──
 router.get('/clients', auth_1.requireAuth, peopleController_1.listClients);
 router.get('/clients/export.xlsx', auth_1.requireAuth, exportController_1.exportClients);
@@ -107,6 +117,11 @@ router.get('/showings', auth_1.requireAuth, pipelineController_1.listShowings);
 router.post('/showings', auth_1.requireAuth, pipelineController_1.createShowing);
 router.put('/showings/:id', auth_1.requireAuth, pipelineController_1.updateShowing);
 router.delete('/showings/:id', auth_1.requireAuth, pipelineController_1.deleteShowing);
+router.get('/showings/:id/notes', auth_1.requireAuth, peopleController_1.showingNotes);
+router.post('/showings/:id/notes', auth_1.requireAuth, peopleController_1.addShowingNote);
+// ── 洽談紀錄（修改／刪除，三邊共用）──
+router.put('/notes/:nid', auth_1.requireAuth, peopleController_1.updateNote);
+router.delete('/notes/:nid', auth_1.requireAuth, peopleController_1.deleteNote);
 router.get('/offers', auth_1.requireAuth, pipelineController_1.listOffers);
 router.post('/offers', auth_1.requireAuth, pipelineController_1.createOffer);
 router.put('/offers/:id', auth_1.requireAuth, pipelineController_1.updateOffer);

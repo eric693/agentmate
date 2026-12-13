@@ -17,6 +17,7 @@ const crypto_1 = __importDefault(require("crypto"));
 const client_1 = require("@prisma/client");
 const app_1 = require("../app");
 const domain_1 = require("../services/domain");
+const twAddress_1 = require("../services/twAddress");
 const audit_1 = require("../services/audit");
 const dates_1 = require("../utils/dates");
 const STATUSES = ['NEW', 'CONTACTING', 'VISITED', 'SIGNED', 'LOST'];
@@ -33,6 +34,30 @@ async function storeAgent(req, id) {
     if (!id)
         return null;
     return app_1.prisma.user.findFirst({ where: { id: String(id), OR: [{ id: req.userId }, { ownerId: req.userId }] } });
+}
+/** 地址有填、行政區沒填 → 由地址自動判斷（地址沒寫縣市就用選的縣市） */
+function fillRegion(f) {
+    if (!f.address || f.district)
+        return f;
+    const r = (0, twAddress_1.parseTwAddress)(f.address);
+    const r2 = r.city ? r : (0, twAddress_1.parseTwAddress)(`${f.city ?? ''}${f.address}`);
+    return { ...f, city: r2.city ?? f.city, district: r2.district ?? f.district };
+}
+/** 防呆：開發電話不能重複（同店的開發名單、屋主都算）。回傳錯誤訊息；沒重複回 null */
+async function duplicatePhone(req, phone, exceptId) {
+    if (!phone)
+        return null;
+    const [prospects, owners] = await Promise.all([
+        app_1.prisma.prospect.findMany({ where: { storeId: req.userId, ...(exceptId ? { id: { not: exceptId } } : {}) }, select: { id: true, ownerName: true, phone: true, status: true, agent: { select: { name: true } } } }),
+        app_1.prisma.owner.findMany({ where: { storeId: req.userId }, select: { id: true, name: true, phone: true, phone2: true } }),
+    ]);
+    const p = (0, domain_1.findSamePhone)(prospects, phone);
+    if (p)
+        return { error: `電話 ${phone} 已經在開發名單裡：「${p.ownerName}」（負責：${p.agent?.name ?? '未指派'}）`, duplicateId: p.id, kind: 'prospect' };
+    const o = (0, domain_1.findSamePhone)(owners, phone, ['phone', 'phone2']);
+    if (o)
+        return { error: `電話 ${phone} 已經是屋主「${o.name}」`, duplicateId: o.id, kind: 'owner' };
+    return null;
 }
 function fields(b) {
     return {
@@ -91,9 +116,14 @@ async function getProspect(req, res) {
     res.json(p);
 }
 async function createProspect(req, res) {
-    const f = fields(req.body);
+    const f = fillRegion(fields(req.body));
     if (!f.ownerName) {
         res.status(400).json({ error: '請填寫屋主姓名（不知道全名可填「王先生」）' });
+        return;
+    }
+    const dup = req.body.allowDuplicate ? null : await duplicatePhone(req, f.phone);
+    if (dup) {
+        res.status(409).json(dup);
         return;
     }
     const agent = (await storeAgent(req, req.body.agentId)) ?? { id: req.authUserId };
@@ -110,9 +140,14 @@ async function updateProspect(req, res) {
         res.status(404).json({ error: '找不到開發紀錄' });
         return;
     }
-    const f = fields(req.body);
+    const f = fillRegion(fields(req.body));
     if (f.ownerName === '') {
         res.status(400).json({ error: '請填寫屋主姓名' });
+        return;
+    }
+    const dup = req.body.allowDuplicate || !f.phone || f.phone === cur.phone ? null : await duplicatePhone(req, f.phone, cur.id);
+    if (dup) {
+        res.status(409).json(dup);
         return;
     }
     const agent = req.body.agentId ? await storeAgent(req, req.body.agentId) : undefined;

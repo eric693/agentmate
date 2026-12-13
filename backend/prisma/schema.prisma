@@ -17,23 +17,26 @@ enum UserRole {
 }
 
 model User {
-  id              String    @id @default(cuid())
-  email           String    @unique // 登入帳號（可為 Email 或自訂帳號）
-  password        String
-  name            String
-  phone           String? // 顯示在物件分享頁
-  role            UserRole  @default(ADMIN)
-  ownerId         String? // STAFF：所屬店長 id
-  permissions     String[]  @default([])
-  active          Boolean   @default(true)
-  lastLoginAt     DateTime?
-  storeName       String? // 店名（店長填，顯示在分享頁）
-  repairToken     String?   @unique // 公開報修表單連結
-  realPriceCities String[]  @default([]) // 店長設定：要匯入實價登錄的縣市（空 = 依物件縣市）
-  watermark       Boolean   @default(true) // 照片打包下載時印上浮水印
-  watermarkText   String? // 浮水印文字（空 = 店名）
-  createdAt       DateTime  @default(now())
-  updatedAt       DateTime  @updatedAt
+  id                String    @id @default(cuid())
+  email             String    @unique // 登入帳號（可為 Email 或自訂帳號）
+  password          String
+  name              String
+  phone             String? // 顯示在物件分享頁
+  role              UserRole  @default(ADMIN)
+  ownerId           String? // STAFF：所屬店長 id
+  permissions       String[]  @default([])
+  active            Boolean   @default(true)
+  lastLoginAt       DateTime?
+  storeName         String? // 店名（店長填，顯示在分享頁）
+  repairToken       String?   @unique // 公開報修表單連結
+  realPriceCities   String[]  @default([]) // 店長設定：要匯入實價登錄的縣市（空 = 依物件縣市）
+  watermark         Boolean   @default(true) // 照片打包下載時印上浮水印
+  watermarkText     String? // 浮水印文字（空 = 店名）
+  lineAutoReply     String? // LINE 官方帳號：客人傳訊息時的自動回覆（空 = 系統預設）
+  smsShowingConfirm Boolean   @default(false) // 預約帶看後自動發簡訊給客戶
+  smsShowingRemind  Boolean   @default(false) // 帶看前一天自動發簡訊提醒客戶
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   owner User?  @relation("OwnerStaff", fields: [ownerId], references: [id], onDelete: Cascade)
   staff User[] @relation("OwnerStaff")
@@ -73,7 +76,10 @@ model Owner {
   phone     String
   phone2    String?
   lineId    String?
+  idNo      String? // 身分證字號
   address   String?
+  city      String? // 由地址自動判斷
+  district  String? // 由地址自動判斷
   note      String?
   createdAt DateTime @default(now())
 
@@ -182,6 +188,7 @@ model Listing {
   documents    ListingDocument[]
   prospects    Prospect[]
   mandateSigns MandateSign[]
+  followUps    FollowUp[]
 
   @@unique([storeId, code])
   @@index([storeId, status])
@@ -232,6 +239,10 @@ model Client {
   name     String
   phone    String
   lineId   String?
+  idNo     String? // 身分證字號
+  address  String? // 聯絡地址（自動判斷縣市、行政區）
+  city     String?
+  district String?
   source   String? // 來店、來電、網路、介紹、舊客…
   dealType DealType     @default(SALE) // 要買 or 要租
   grade    ClientGrade  @default(B)
@@ -250,6 +261,11 @@ model Client {
   maxAge        Int? // 屋齡上限（年）
   requirement   String? // 其他需求（文字）
 
+  // 租屋：保證人
+  guarantorName  String?
+  guarantorPhone String?
+  guarantorIdNo  String?
+
   note           String?
   agentId        String?
   lastContactAt  DateTime?
@@ -266,18 +282,27 @@ model Client {
   @@index([storeId, status])
 }
 
-// 客戶追蹤紀錄
+// 追蹤／洽談紀錄：可掛在客戶、物件、帶看上，三邊同步顯示
 model FollowUp {
   id        String    @id @default(cuid())
-  clientId  String
+  storeId   String
+  clientId  String?
+  listingId String?
+  showingId String?
   userId    String?
   method    String? // 電話、LINE、見面
   content   String
   nextAt    DateTime? // 下次追蹤日
   createdAt DateTime  @default(now())
 
-  client Client @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  user   User?  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  client  Client?  @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  listing Listing? @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  showing Showing? @relation(fields: [showingId], references: [id], onDelete: SetNull)
+  user    User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([clientId])
+  @@index([listingId])
+  @@index([storeId, createdAt])
 }
 
 enum ShowingStatus {
@@ -301,9 +326,10 @@ model Showing {
   remindedAt  DateTime? // 已發送帶看提醒
   createdAt   DateTime      @default(now())
 
-  listing Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
-  client  Client  @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  agent   User?   @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  listing   Listing    @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  client    Client     @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  agent     User?      @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  followUps FollowUp[]
 
   @@index([storeId, scheduledAt])
 }
@@ -618,4 +644,20 @@ model SpareLog {
   createdAt DateTime @default(now())
 
   @@index([storeId, date])
+}
+
+/// 簡訊發送紀錄
+model SmsLog {
+  id        String   @id @default(cuid())
+  storeId   String
+  userId    String? // 手動發送者（自動發送為空）
+  kind      String // MANUAL 手動 / SHOWING_CONFIRM 帶看確認 / SHOWING_REMIND 帶看提醒
+  phone     String
+  body      String
+  status    String // SENT 已送出 / FAILED 失敗 / DISABLED 未設定簡訊帳號
+  error     String?
+  msgId     String?
+  createdAt DateTime @default(now())
+
+  @@index([storeId, createdAt])
 }

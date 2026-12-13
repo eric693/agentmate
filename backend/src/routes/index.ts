@@ -11,6 +11,7 @@ import {
 import {
   listOwners, createOwner, updateOwner, deleteOwner,
   listClients, getClient, createClient, updateClient, deleteClient, addFollowUp, updateFollowUp, deleteFollowUp, clientMatches,
+  listRegions, listingNotes, addListingNote, showingNotes, addShowingNote, updateNote, deleteNote,
 } from '../controllers/peopleController';
 import {
   listShowings, createShowing, updateShowing, deleteShowing,
@@ -31,7 +32,9 @@ import {
   getReportLink, resetReportLink, publicRepairForm, submitPublicRepair,
 } from '../controllers/repairController';
 import { listMandateSigns, createMandateSign, cancelMandateSign, getMandateByToken, signMandateByToken, mandatePdfByToken } from '../controllers/mandateController';
-import { dashboard, calendar, performance, getStore, updateStore, publicListing } from '../controllers/overviewController';
+import {
+  dashboard, calendar, performance, performanceTrend, notifications, getStore, updateStore, publicListing, sendSmsManual, listSmsLogs,
+} from '../controllers/overviewController';
 
 const router = Router();
 
@@ -63,9 +66,17 @@ router.delete('/line/binding', requireAuth, unbindMe);
 router.get('/dashboard', requireAuth, dashboard);
 router.get('/calendar', requireAuth, calendar);
 router.get('/reports/performance', requireAuth, performance);
+router.get('/reports/trend', requireAuth, performanceTrend);
+// 個人業績趨勢（不需「業績報表」權限，只看自己）
+router.get('/me/trend', requireAuth, (req, res, next) => { (req as AuthRequest & { selfOnly?: boolean }).selfOnly = true; return performanceTrend(req as AuthRequest, res).catch(next); });
+router.get('/notifications', requireAuth, notifications);
 router.get('/reports/performance.xlsx', requireAuth, exportPerformance);
 router.get('/settings/store', requireAuth, getStore);
 router.put('/settings/store', requireAuth, updateStore);
+
+// ── 簡訊 ──
+router.post('/sms', requireAuth, sendSmsManual);
+router.get('/sms/logs', requireAuth, listSmsLogs);
 
 // ── 物件 ──
 router.get('/listings', requireAuth, listListings);
@@ -79,6 +90,8 @@ router.post('/listings/:id/share', requireAuth, regenerateShare);
 router.post('/listings/:id/key/out', requireAuth, keyOut);
 router.post('/listings/:id/key/return', requireAuth, keyReturn);
 router.get('/listings/:id/matches', requireAuth, listingMatches);
+router.get('/listings/:id/notes', requireAuth, listingNotes);
+router.post('/listings/:id/notes', requireAuth, addListingNote);
 router.get('/listings/:id/realprice', requireAuth, listingRealPrice);
 router.get('/listings/:id/photos.zip', requireAuth, photosZip);
 router.get('/listings/:id/documents', requireAuth, listDocuments);
@@ -115,6 +128,7 @@ router.get('/owners', requireAuth, listOwners);
 router.post('/owners', requireAuth, createOwner);
 router.put('/owners/:id', requireAuth, updateOwner);
 router.delete('/owners/:id', requireAuth, deleteOwner);
+router.get('/regions', requireAuth, listRegions);
 
 // ── 客戶 ──
 router.get('/clients', requireAuth, listClients);
@@ -133,6 +147,12 @@ router.get('/showings', requireAuth, listShowings);
 router.post('/showings', requireAuth, createShowing);
 router.put('/showings/:id', requireAuth, updateShowing);
 router.delete('/showings/:id', requireAuth, deleteShowing);
+router.get('/showings/:id/notes', requireAuth, showingNotes);
+router.post('/showings/:id/notes', requireAuth, addShowingNote);
+
+// ── 洽談紀錄（修改／刪除，三邊共用）──
+router.put('/notes/:nid', requireAuth, updateNote);
+router.delete('/notes/:nid', requireAuth, deleteNote);
 router.get('/offers', requireAuth, listOffers);
 router.post('/offers', requireAuth, createOffer);
 router.put('/offers/:id', requireAuth, updateOffer);

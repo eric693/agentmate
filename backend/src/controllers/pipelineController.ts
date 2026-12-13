@@ -4,6 +4,7 @@ import { AuthRequest } from '../middleware/auth';
 import { prisma } from '../app';
 import { audit, diff } from '../services/audit';
 import { canSeeAllClients, feeLimit } from '../services/domain';
+import { smsShowingConfirm } from '../services/showingSms';
 
 const str = (v: unknown) => (v === undefined ? undefined : String(v ?? '').trim() || null);
 const dateOrNull = (v: unknown) => (v ? new Date(String(v)) : null);
@@ -30,9 +31,10 @@ async function storeAgent(req: AuthRequest, agentId: unknown) {
 
 // ══ 帶看 ═════════════════════════════════════════════════════
 const showingInclude = {
-  listing: { select: { id: true, code: true, title: true, address: true, district: true, keyStatus: true, keyNote: true } },
+  listing: { select: { id: true, code: true, title: true, address: true, city: true, district: true, addressPublic: true, keyStatus: true, keyNote: true } },
   client: { select: { id: true, name: true, phone: true } },
   agent: { select: { id: true, name: true } },
+  _count: { select: { followUps: true } },
 };
 
 /** 搜尋：物件編號／案名／地址、客戶姓名／電話 */
@@ -82,7 +84,9 @@ export async function createShowing(req: AuthRequest, res: Response) {
     include: showingInclude,
   });
   await audit(req, 'create', 'showing', showing.id, `${showing.listing.code} ${showing.client.name}`);
-  res.status(201).json(showing);
+  // 店長有開「預約後自動發簡訊」→ 傳確認簡訊給客戶（失敗不影響預約）
+  const sms = showing.status === 'SCHEDULED' && b.sms !== false ? await smsShowingConfirm(showing).catch(() => null) : null;
+  res.status(201).json({ ...showing, sms });
 }
 
 export async function updateShowing(req: AuthRequest, res: Response) {
@@ -416,6 +420,14 @@ export async function updateDeal(req: AuthRequest, res: Response) {
     }
   }
   const now = new Date();
+  // 階段往回改（點錯時）：清掉後面階段的完成日期
+  const ORDER = ['SIGNED', 'STAMPED', 'TAX_PAID', 'HANDED_OVER'];
+  const back = stage && stage !== 'CANCELLED' ? ORDER.indexOf(stage) : -1;
+  const clearDates = back >= 0 ? {
+    ...(back < 1 ? { stampedAt: null } : {}),
+    ...(back < 2 ? { taxPaidAt: null } : {}),
+    ...(back < 3 ? { handoverAt: null } : {}),
+  } : {};
   const deal = await prisma.$transaction(async (tx) => {
     if (splits) {
       await tx.dealSplit.deleteMany({ where: { dealId: cur.id } });
@@ -430,6 +442,7 @@ export async function updateDeal(req: AuthRequest, res: Response) {
         clientId,
         note: str(b.note),
         stage,
+        ...clearDates,
         ...(stage === 'STAMPED' && !cur.stampedAt ? { stampedAt: now } : {}),
         ...(stage === 'TAX_PAID' && !cur.taxPaidAt ? { taxPaidAt: now } : {}),
         ...(stage === 'HANDED_OVER' && !cur.handoverAt ? { handoverAt: now } : {}),

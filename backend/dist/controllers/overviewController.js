@@ -3,12 +3,19 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.dashboard = dashboard;
 exports.calendar = calendar;
 exports.performance = performance;
+exports.performanceTrend = performanceTrend;
+exports.notifications = notifications;
 exports.getStore = getStore;
 exports.updateStore = updateStore;
+exports.sendSmsManual = sendSmsManual;
+exports.listSmsLogs = listSmsLogs;
 exports.publicListing = publicListing;
 const app_1 = require("../app");
+const config_1 = require("../config");
 const domain_1 = require("../services/domain");
 const audit_1 = require("../services/audit");
+const smsService_1 = require("../services/smsService");
+const lineService_1 = require("../services/lineService");
 const dates_1 = require("../utils/dates");
 // ── 總覽 ─────────────────────────────────────────────────────
 /** 儀表板圖表資料 */
@@ -178,7 +185,7 @@ async function performance(req, res) {
     const [listings, showings, followUps, offers, splits, deals] = await Promise.all([
         app_1.prisma.listing.groupBy({ by: ['agentId'], where: { storeId, createdAt: range }, _count: true }),
         app_1.prisma.showing.groupBy({ by: ['agentId'], where: { storeId, scheduledAt: range, status: 'DONE' }, _count: true }),
-        app_1.prisma.followUp.groupBy({ by: ['userId'], where: { client: { storeId }, createdAt: range }, _count: true }),
+        app_1.prisma.followUp.groupBy({ by: ['userId'], where: { storeId, createdAt: range }, _count: true }),
         app_1.prisma.offer.groupBy({ by: ['agentId'], where: { storeId, createdAt: range }, _count: true }),
         app_1.prisma.dealSplit.findMany({ where: { deal: { storeId, signedAt: range, stage: { not: 'CANCELLED' } } }, select: { userId: true, amount: true, dealId: true } }),
         app_1.prisma.deal.findMany({
@@ -210,10 +217,132 @@ async function performance(req, res) {
         })),
     });
 }
+// ── 業績趨勢（線型圖）：每位業務近 N 個月的業績與行動量 ───────────────────
+async function performanceTrend(req, res) {
+    const storeId = req.userId;
+    const n = Math.min(24, Math.max(3, Number(req.query.months) || 12));
+    const [y, m] = (0, dates_1.taipeiYMD)().split('-').map(Number);
+    const months = [];
+    for (let i = n - 1; i >= 0; i--) {
+        let yy = y, mm = m - i;
+        while (mm < 1) {
+            mm += 12;
+            yy -= 1;
+        }
+        const end = mm === 12 ? (0, dates_1.startOfMonthTaipei)(yy + 1, 1) : (0, dates_1.startOfMonthTaipei)(yy, mm + 1);
+        months.push({ label: `${String(yy).slice(2)}/${mm}`, start: (0, dates_1.startOfMonthTaipei)(yy, mm), end });
+    }
+    const range = { gte: months[0].start, lt: months[n - 1].end };
+    const [agents, splits, showings, listings, followUps] = await Promise.all([
+        app_1.prisma.user.findMany({
+            where: req.selfOnly ? { id: req.authUserId } : { OR: [{ id: storeId }, { ownerId: storeId }] },
+            select: { id: true, name: true, role: true, active: true }, orderBy: { createdAt: 'asc' },
+        }),
+        app_1.prisma.dealSplit.findMany({ where: { deal: { storeId, signedAt: range, stage: { not: 'CANCELLED' } } }, select: { userId: true, amount: true, dealId: true, deal: { select: { signedAt: true } } } }),
+        app_1.prisma.showing.findMany({ where: { storeId, scheduledAt: range, status: 'DONE' }, select: { agentId: true, scheduledAt: true } }),
+        app_1.prisma.listing.findMany({ where: { storeId, createdAt: range }, select: { agentId: true, createdAt: true } }),
+        app_1.prisma.followUp.findMany({ where: { storeId, createdAt: range }, select: { userId: true, createdAt: true } }),
+    ]);
+    const idx = (d) => months.findIndex((mo) => d >= mo.start && d < mo.end);
+    const series = agents.map((a) => {
+        const zero = () => months.map(() => 0);
+        const fee = zero(), deals = zero(), show = zero(), list = zero(), fu = zero();
+        const seenDeals = new Set();
+        for (const s of splits) {
+            if (s.userId !== a.id)
+                continue;
+            const i = idx(s.deal.signedAt);
+            if (i < 0)
+                continue;
+            fee[i] += s.amount;
+            if (!seenDeals.has(s.dealId)) {
+                seenDeals.add(s.dealId);
+                deals[i]++;
+            }
+        }
+        for (const s of showings)
+            if (s.agentId === a.id) {
+                const i = idx(s.scheduledAt);
+                if (i >= 0)
+                    show[i]++;
+            }
+        for (const l of listings)
+            if (l.agentId === a.id) {
+                const i = idx(l.createdAt);
+                if (i >= 0)
+                    list[i]++;
+            }
+        for (const f of followUps)
+            if (f.userId === a.id) {
+                const i = idx(f.createdAt);
+                if (i >= 0)
+                    fu[i]++;
+            }
+        return { id: a.id, name: a.name, role: a.role, active: a.active, fee, deals, showings: show, newListings: list, followUps: fu };
+    });
+    res.json({ months: months.map((mo) => mo.label), agents: series });
+}
+// ── 右下角通知：配對建議、委託快到期 ─────────────────────────────────
+// 前端每幾分鐘抓一次，已經看過（關掉）的通知用 key 記在瀏覽器，不會重複跳出。
+async function notifications(req, res) {
+    const storeId = req.userId;
+    const me = req.authUserId;
+    const admin = req.role === 'ADMIN';
+    const today = (0, dates_1.startOfTodayTaipei)();
+    const in14 = new Date(today.getTime() + 15 * dates_1.DAY_MS);
+    const since = new Date(today.getTime() - 14 * dates_1.DAY_MS);
+    const [expiring, fresh, clients] = await Promise.all([
+        app_1.prisma.listing.findMany({
+            where: { storeId, status: { in: ['ACTIVE', 'NEGOTIATING'] }, mandateEnd: { gte: today, lt: in14 }, ...(admin ? {} : { agentId: me }) },
+            select: { id: true, code: true, title: true, mandateEnd: true, mandateType: true, owner: { select: { name: true, phone: true } }, agent: { select: { name: true } } },
+            orderBy: { mandateEnd: 'asc' },
+        }),
+        // 近 14 天新上架或降價的物件
+        app_1.prisma.listing.findMany({
+            where: { storeId, status: { in: ['ACTIVE', 'NEGOTIATING'] }, OR: [{ createdAt: { gte: since } }, { priceLogs: { some: { createdAt: { gte: since } } } }] },
+            include: { priceLogs: { where: { createdAt: { gte: since } }, orderBy: { createdAt: 'desc' }, take: 1 } },
+        }),
+        app_1.prisma.client.findMany({ where: { storeId, status: 'ACTIVE', agentId: me }, include: { showings: { select: { listingId: true } } } }),
+    ]);
+    const items = [];
+    for (const l of expiring) {
+        const left = Math.round(((0, dates_1.startOfTodayTaipei)(l.mandateEnd).getTime() - today.getTime()) / dates_1.DAY_MS);
+        const bucket = left <= 3 ? 3 : left <= 7 ? 7 : 14; // 越接近到期會再提醒一次
+        items.push({
+            key: `mandate:${l.id}:${(0, dates_1.taipeiYMD)(l.mandateEnd)}:${bucket}`, type: 'mandate',
+            title: left === 0 ? '委託今天到期' : `委託 ${left} 天後到期`,
+            body: `${l.code} ${l.title}（${l.mandateType === 'EXCLUSIVE' ? '專任' : '一般'}）${l.owner ? `・屋主 ${l.owner.name} ${l.owner.phone}` : ''}${admin && l.agent ? `・${l.agent.name}` : ''}`,
+            link: `/listings/${l.id}`, at: l.mandateEnd.toISOString(), level: left <= 3 ? 'danger' : left <= 7 ? 'warn' : 'info',
+        });
+    }
+    const matches = [];
+    for (const l of fresh) {
+        for (const c of clients) {
+            if (c.showings.some((s) => s.listingId === l.id))
+                continue;
+            const m = (0, domain_1.matchScore)(l, c);
+            if (!m || m.score < 60)
+                continue;
+            const drop = l.priceLogs[0];
+            matches.push({
+                key: `match:${l.id}:${c.id}`, type: 'match', score: m.score,
+                title: `配對建議 ${m.score} 分`,
+                body: `${l.code} ${l.title}${drop ? '（剛降價）' : '（新物件）'} 適合 ${c.name}（${c.grade}）・${m.reasons.slice(0, 2).join('、')}`,
+                link: `/clients/${c.id}`, at: (drop?.createdAt ?? l.createdAt).toISOString(), level: 'info',
+            });
+        }
+    }
+    matches.sort((a, b) => b.score - a.score);
+    items.push(...matches.slice(0, 15).map(({ score: _s, ...x }) => x));
+    res.json(items);
+}
 // ── 店家設定 ───────────────────────────────────────────────────
 async function getStore(req, res) {
-    const u = await app_1.prisma.user.findUnique({ where: { id: req.userId }, select: { storeName: true, name: true, phone: true, watermark: true, watermarkText: true } });
-    res.json(u);
+    const u = await app_1.prisma.user.findUnique({
+        where: { id: req.userId },
+        select: { storeName: true, name: true, phone: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true },
+    });
+    res.json({ ...u, smsEnabled: (0, smsService_1.smsEnabled)(), lineEnabled: (0, lineService_1.lineEnabled)(), webhookUrl: `${config_1.config.appUrl}/api/line/webhook` });
 }
 async function updateStore(req, res) {
     if (req.role !== 'ADMIN') {
@@ -225,12 +354,44 @@ async function updateStore(req, res) {
         storeName: b.storeName === undefined ? undefined : String(b.storeName ?? '').trim().slice(0, 50) || null,
         watermark: typeof b.watermark === 'boolean' ? b.watermark : undefined,
         watermarkText: b.watermarkText === undefined ? undefined : String(b.watermarkText ?? '').trim().slice(0, 30) || null,
+        lineAutoReply: b.lineAutoReply === undefined ? undefined : String(b.lineAutoReply ?? '').trim().slice(0, 1000) || null,
+        smsShowingConfirm: typeof b.smsShowingConfirm === 'boolean' ? b.smsShowingConfirm : undefined,
+        smsShowingRemind: typeof b.smsShowingRemind === 'boolean' ? b.smsShowingRemind : undefined,
     };
-    const select = { storeName: true, watermark: true, watermarkText: true };
+    const select = { storeName: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true };
     const before = await app_1.prisma.user.findUnique({ where: { id: req.userId }, select });
     const after = await app_1.prisma.user.update({ where: { id: req.userId }, data, select });
-    await (0, audit_1.audit)(req, 'update', 'store', req.userId, '店家資料', (0, audit_1.diff)(before, after, ['storeName', 'watermark', 'watermarkText']));
+    await (0, audit_1.audit)(req, 'update', 'store', req.userId, '店家資料', (0, audit_1.diff)(before, after, ['storeName', 'watermark', 'watermarkText', 'lineAutoReply', 'smsShowingConfirm', 'smsShowingRemind']));
     res.json(after);
+}
+// ── 簡訊：手動發送、發送紀錄 ───────────────────────────────────────
+async function sendSmsManual(req, res) {
+    const phone = String(req.body?.phone ?? '').trim();
+    const body = String(req.body?.body ?? '').trim();
+    if (!phone || !body) {
+        res.status(400).json({ error: '請填寫手機號碼與簡訊內容' });
+        return;
+    }
+    const r = await (0, smsService_1.sendSms)({ storeId: req.userId, userId: req.authUserId, phone, body, kind: 'MANUAL' });
+    if (!r.ok) {
+        res.status(400).json({ error: r.error });
+        return;
+    }
+    // 發給客戶 → 記一筆追蹤
+    if (req.body.clientId) {
+        const c = await app_1.prisma.client.findFirst({ where: { id: String(req.body.clientId), storeId: req.userId }, select: { id: true } });
+        if (c) {
+            await app_1.prisma.followUp.create({ data: { storeId: req.userId, clientId: c.id, userId: req.authUserId, method: '簡訊', content: body } });
+            await app_1.prisma.client.update({ where: { id: c.id }, data: { lastContactAt: new Date() } });
+        }
+    }
+    res.json({ ok: true });
+}
+async function listSmsLogs(req, res) {
+    res.json(await app_1.prisma.smsLog.findMany({
+        where: { storeId: req.userId, ...(req.role === 'ADMIN' ? {} : { userId: req.authUserId }) },
+        orderBy: { createdAt: 'desc' }, take: 100,
+    }));
 }
 // ── 對外物件頁（公開，不需登入）─────────────────────────────────────
 async function publicListing(req, res) {

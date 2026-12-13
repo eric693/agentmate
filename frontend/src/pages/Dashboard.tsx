@@ -5,6 +5,7 @@ import api from '../api/client';
 import { Page } from '../components/Layout';
 import { Badge } from '../components/ui';
 import DashboardCharts from '../components/DashboardCharts';
+import TrendChart from '../components/TrendChart';
 import { GRADE_CLS, daysUntil, fmtDate, money } from '../lib/labels';
 import { useAuth } from '../context/AuthContext';
 
@@ -46,6 +47,7 @@ export default function Dashboard() {
         </div>
       </div>
 
+      <div className="mt-3"><TrendChart mode="self" /></div>
       {d.charts && <DashboardCharts c={d.charts} />}
 
       <div className="grid lg:grid-cols-2 gap-4 mt-4">

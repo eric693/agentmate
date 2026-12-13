@@ -3,10 +3,13 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Pencil, Phone, Eye, Handshake, Trash2, Sparkles, MessageSquarePlus, Building2 } from 'lucide-react';
 import api from '../api/client';
 import { HelpButton } from '../components/Layout';
-import { Badge, Empty, Field, Toast, useToast } from '../components/ui';
+import { Badge, Empty, Field, ListingPicker, Toast, useToast } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { isAdmin } from '../lib/permissions';
 import ClientForm from '../components/ClientForm';
+import { NOTE_METHODS } from '../components/Notes';
+import { SmsButton } from '../components/SmsButton';
+import { maskIdNo } from '../lib/twAddress';
 import { OfferForm, ShowingFeedback, ShowingForm } from '../components/PipelineForms';
 import { CLIENT_STATUS, GRADE_CLS, OFFER_STATUS, PROPERTY_TYPES, SHOWING_STATUS, budgetText, fmtDate, layoutText, priceText, toDateInput } from '../lib/labels';
 
@@ -19,10 +22,11 @@ export default function ClientDetail() {
   const [tab, setTab] = useState<Tab>('followups');
   const [matches, setMatches] = useState<any[] | null>(null);
   const [modal, setModal] = useState<null | 'edit' | { showing: string } | { offer: string } | { feedback: any } | { editShowing: any } | { editOffer: any }>(null);
-  const [fu, setFu] = useState({ content: '', method: '電話', nextAt: toDateInput(new Date(Date.now() + 3 * 86400000)), grade: '' });
+  const [fu, setFu] = useState({ content: '', method: '電話', nextAt: toDateInput(new Date(Date.now() + 3 * 86400000)), grade: '', listingId: '' });
   const [toast, showToast] = useToast();
   const { user } = useAuth();
   const [editFu, setEditFu] = useState<{ id: string; content: string; method: string; nextAt: string } | null>(null);
+  const [showId, setShowId] = useState(false);
 
   function load() {
     api.get(`/clients/${id}`).then((r) => setC(r.data)).catch(() => setC(false));
@@ -38,8 +42,8 @@ export default function ClientDetail() {
   async function addFollowUp(e: React.FormEvent) {
     e.preventDefault();
     if (!fu.content.trim()) return;
-    await api.post(`/clients/${c.id}/follow-ups`, { ...fu, grade: fu.grade || undefined, nextAt: fu.nextAt ? new Date(`${fu.nextAt}T09:00:00`).toISOString() : null });
-    setFu({ ...fu, content: '', grade: '' });
+    await api.post(`/clients/${c.id}/follow-ups`, { ...fu, grade: fu.grade || undefined, listingId: fu.listingId || undefined, nextAt: fu.nextAt ? new Date(`${fu.nextAt}T09:00:00`).toISOString() : null });
+    setFu({ ...fu, content: '', grade: '', listingId: '' });
     load();
     showToast('已記錄追蹤');
   }
@@ -99,8 +103,29 @@ export default function ClientDetail() {
             <Badge cls={GRADE_CLS[c.grade]}>{c.grade}</Badge>
             <Badge cls="bg-warm text-gray-600">{sale ? '買屋' : '租屋'}</Badge>
           </div>
-          <a href={`tel:${c.phone}`} className="text-brand text-sm flex items-center gap-1"><Phone className="w-4 h-4" />{c.phone}</a>
+          <div className="flex items-center gap-3">
+            <a href={`tel:${c.phone}`} className="text-brand text-sm flex items-center gap-1"><Phone className="w-4 h-4" />{c.phone}</a>
+            <SmsButton phone={c.phone} name={c.name} clientId={c.id} className="text-sm text-brand flex items-center gap-1" />
+          </div>
           {c.lineId && <div className="text-sm text-gray-500">LINE：{c.lineId}</div>}
+          {c.idNo && (
+            <div className="text-sm text-gray-500">身分證：{showId ? c.idNo : maskIdNo(c.idNo)}
+              <button onClick={() => setShowId(!showId)} className="text-xs text-brand ml-1">{showId ? '隱藏' : '顯示'}</button>
+            </div>
+          )}
+          {c.address && <div className="text-sm text-gray-500">{c.district && <span className="text-brand mr-1">{c.city}{c.district}</span>}{c.address}</div>}
+          {c.asOwner && (
+            <div className="text-xs bg-blue-50 text-blue-700 rounded-lg px-2 py-1.5">
+              <Link to="/owners" className="font-medium hover:underline">也是屋主</Link>
+              {c.asOwner.listings.length > 0 && <>：{c.asOwner.listings.map((l: any) => <Link key={l.id} to={`/listings/${l.id}`} className="underline mr-1">{l.code} {l.title}</Link>)}</>}
+            </div>
+          )}
+          {(c.guarantorName || c.guarantorPhone) && (
+            <div className="text-xs bg-warm rounded-lg px-2 py-1.5 text-gray-600">
+              保證人：{c.guarantorName ?? '—'}{c.guarantorPhone && <> <a href={`tel:${c.guarantorPhone}`} className="text-brand">{c.guarantorPhone}</a></>}
+              {c.guarantorIdNo && `・${showId ? c.guarantorIdNo : maskIdNo(c.guarantorIdNo)}`}
+            </div>
+          )}
           <div className="text-xs text-gray-400">{CLIENT_STATUS[c.status]}・來源 {c.source ?? '—'}・負責 {c.agent?.name ?? '—'}</div>
           <dl className="text-sm space-y-1 pt-2 border-t border-gray-50">
             {req.map(([k, v]) => <div key={k} className="flex justify-between gap-2"><dt className="text-gray-400">{k}</dt><dd className="text-right text-gray-700">{v}</dd></div>)}
@@ -129,8 +154,9 @@ export default function ClientDetail() {
               <>
                 <form onSubmit={addFollowUp} className="bg-white rounded-2xl border border-gray-100 p-3 space-y-2">
                   <textarea className="input min-h-[70px]" placeholder="這次聊了什麼？客戶的想法、下一步…" value={fu.content} onChange={(e) => setFu({ ...fu, content: e.target.value })} />
+                  <Field label="談的是哪個物件（選填，物件頁的洽談紀錄也會同步看到）"><ListingPicker value={fu.listingId} onChange={(v) => setFu({ ...fu, listingId: v })} /></Field>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-end">
-                    <Field label="方式"><select className="input" value={fu.method} onChange={(e) => setFu({ ...fu, method: e.target.value })}>{['電話', 'LINE', '見面', '帶看', '其他'].map((m) => <option key={m}>{m}</option>)}</select></Field>
+                    <Field label="方式"><select className="input" value={fu.method} onChange={(e) => setFu({ ...fu, method: e.target.value })}>{NOTE_METHODS.map((m) => <option key={m}>{m}</option>)}</select></Field>
                     <Field label="下次追蹤"><input className="input" type="date" value={fu.nextAt} onChange={(e) => setFu({ ...fu, nextAt: e.target.value })} /></Field>
                     <Field label="調整等級"><select className="input" value={fu.grade} onChange={(e) => setFu({ ...fu, grade: e.target.value })}><option value="">不變</option><option>A</option><option>B</option><option>C</option></select></Field>
                     <button className="btn-primary text-sm flex items-center justify-center gap-1 h-[42px]"><MessageSquarePlus className="w-4 h-4" />記錄</button>
@@ -144,7 +170,7 @@ export default function ClientDetail() {
                           <div className="space-y-2">
                             <textarea className="input min-h-[60px]" value={editFu!.content} onChange={(e) => setEditFu({ ...editFu!, content: e.target.value })} />
                             <div className="flex gap-2 flex-wrap">
-                              <select className="input w-auto" value={editFu!.method} onChange={(e) => setEditFu({ ...editFu!, method: e.target.value })}>{['電話', 'LINE', '見面', '帶看', '其他'].map((m) => <option key={m}>{m}</option>)}</select>
+                              <select className="input w-auto" value={editFu!.method} onChange={(e) => setEditFu({ ...editFu!, method: e.target.value })}>{NOTE_METHODS.map((m) => <option key={m}>{m}</option>)}</select>
                               <input className="input w-auto" type="date" value={editFu!.nextAt} onChange={(e) => setEditFu({ ...editFu!, nextAt: e.target.value })} />
                               <button type="button" onClick={() => setEditFu(null)} className="btn-secondary text-sm">取消</button>
                               <button type="button" onClick={saveFollowUp} className="btn-primary text-sm">儲存</button>
@@ -153,7 +179,11 @@ export default function ClientDetail() {
                         ) : (
                           <>
                             <div className="text-xs text-gray-400 flex items-center gap-1">
-                              <span className="flex-1">{fmtDate(f.createdAt, true)}・{f.method ?? ''}・{f.user?.name ?? ''}{f.nextAt ? `・下次 ${fmtDate(f.nextAt)}` : ''}</span>
+                              <span className="flex-1">
+                                {fmtDate(f.createdAt, true)}・{f.method ?? ''}・{f.user?.name ?? ''}{f.nextAt ? `・下次 ${fmtDate(f.nextAt)}` : ''}
+                                {f.listing && <> ・<Link to={`/listings/${f.listing.id}`} className="text-brand">{f.listing.code} {f.listing.title}</Link></>}
+                                {f.showing && <span className="ml-1 text-[10px] bg-blue-50 text-blue-600 rounded px-1">帶看 {fmtDate(f.showing.scheduledAt)}</span>}
+                              </span>
                               {(isAdmin(user) || f.userId === user?.id) && (
                                 <>
                                   <button onClick={() => setEditFu({ id: f.id, content: f.content, method: f.method ?? '電話', nextAt: f.nextAt ? toDateInput(new Date(f.nextAt)) : '' })} className="p-1 hover:text-brand"><Pencil className="w-3 h-3" /></button>

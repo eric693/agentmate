@@ -6,15 +6,15 @@ import { AgentSelect, ClientPicker, Field, ListingPicker, Modal, useTeam } from 
 import { toDateInput, toLocalInput } from '../lib/labels';
 import { useAuth } from '../context/AuthContext';
 
-function useSave(onSaved: () => void) {
+function useSave(onSaved: (data?: any) => void) {
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
   async function run(fn: () => Promise<unknown>) {
     setErr('');
     setSaving(true);
     try {
-      await fn();
-      onSaved();
+      const r = await fn();
+      onSaved((r as { data?: unknown } | undefined)?.data);
     } catch (e: any) {
       setErr(e.response?.data?.error ?? '儲存失敗');
     } finally {
@@ -34,7 +34,7 @@ function Buttons({ onClose, saving, label = '儲存' }: { onClose: () => void; s
 }
 
 // ── 預約帶看 ──
-export function ShowingForm({ listingId = '', clientId = '', showing, onClose, onSaved }: { listingId?: string; clientId?: string; showing?: any; onClose: () => void; onSaved: () => void }) {
+export function ShowingForm({ listingId = '', clientId = '', showing, onClose, onSaved }: { listingId?: string; clientId?: string; showing?: any; onClose: () => void; onSaved: (r?: any) => void }) {
   const { user } = useAuth();
   const next = new Date();
   next.setHours(next.getHours() + 1, 0, 0, 0);
@@ -56,7 +56,7 @@ export function ShowingForm({ listingId = '', clientId = '', showing, onClose, o
         <Field label="客戶"><ClientPicker value={f.clientId} onChange={(v) => setF({ ...f, clientId: v })} /></Field>
         <Field label="時間"><input className="input" type="datetime-local" value={f.scheduledAt} onChange={(e) => setF({ ...f, scheduledAt: e.target.value })} required /></Field>
         <Field label="帶看業務"><AgentSelect value={f.agentId} onChange={(v) => setF({ ...f, agentId: v })} /></Field>
-        <p className="text-xs text-gray-400">帶看前 2 小時，系統會 LINE 提醒帶看業務（含地址、鑰匙資訊）。</p>
+        <p className="text-xs text-gray-400">帶看前 2 小時，系統會 LINE 提醒帶看業務（含地址、鑰匙資訊）。店長在「設定」開啟簡訊後，預約完成與帶看前一天也會自動傳簡訊給客戶。</p>
         {err && <p className="text-sm text-red-500">{err}</p>}
         <Buttons onClose={onClose} saving={saving} label={showing ? '儲存' : '預約'} />
       </form>

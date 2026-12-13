@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Plus, Phone, KeyRound, Pencil, Trash2 } from 'lucide-react';
+import { Plus, Phone, KeyRound, Pencil, Trash2, MessagesSquare, Undo2 } from 'lucide-react';
 import api from '../api/client';
 import { Page } from '../components/Layout';
 import { AgentFilter, Badge, Empty, ExportButton, SearchInput, Toast, useDebounced, useToast } from '../components/ui';
 import { exportXlsx } from '../lib/download';
 import { DealForm, OfferForm, ShowingFeedback, ShowingForm } from '../components/PipelineForms';
+import { ShowingNotesModal } from '../components/Notes';
 import { DEAL_STAGES, KEY_STATUS, OFFER_STATUS, SHOWING_STATUS, fmtDate, money, priceText } from '../lib/labels';
 import { isAdmin } from '../lib/permissions';
 import { useAuth } from '../context/AuthContext';
@@ -18,7 +19,8 @@ export function Showings() {
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
   const dq = useDebounced(q);
-  const [modal, setModal] = useState<null | 'new' | { feedback: any } | { edit: any }>(null);
+  const [modal, setModal] = useState<null | 'new' | { feedback: any } | { edit: any } | { notes: any }>(null);
+  const [toast, showToast] = useToast();
 
   function load() {
     const now = new Date();
@@ -80,6 +82,7 @@ export function Showings() {
                   <div className="flex flex-col items-end gap-1">
                     <Badge cls={SHOWING_STATUS[s.status].cls}>{SHOWING_STATUS[s.status].label}</Badge>
                     <button onClick={() => setModal({ feedback: s })} className="text-xs text-brand">{s.status === 'SCHEDULED' ? '填結果' : '改結果'}</button>
+                    <button onClick={() => setModal({ notes: s })} className="text-xs text-gray-500 hover:text-brand flex items-center gap-0.5"><MessagesSquare className="w-3 h-3" />洽談{s._count?.followUps ? `（${s._count.followUps}）` : ''}</button>
                     <div className="flex gap-1">
                       <button onClick={() => setModal({ edit: s })} title="修改時間／業務" className="p-1 text-gray-400 hover:text-brand"><Pencil className="w-3.5 h-3.5" /></button>
                       <button onClick={() => remove(s)} title="刪除" className="p-1 text-gray-400 hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button>
@@ -91,7 +94,9 @@ export function Showings() {
           })}
         </div>
       )}
-      {modal === 'new' && <ShowingForm onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
+      {modal === 'new' && <ShowingForm onClose={() => setModal(null)} onSaved={(r) => { setModal(null); load(); if (r?.sms) showToast(r.sms.ok ? '已預約，確認簡訊已傳給客戶' : `已預約（簡訊沒送出：${r.sms.error}）`); }} />}
+      {modal && typeof modal === 'object' && 'notes' in modal && <ShowingNotesModal showing={modal.notes} onClose={() => { setModal(null); load(); }} />}
+      <Toast msg={toast} />
       {modal && typeof modal === 'object' && 'feedback' in modal && <ShowingFeedback showing={modal.feedback} onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
       {modal && typeof modal === 'object' && 'edit' in modal && <ShowingForm showing={modal.edit} onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
     </Page>
@@ -235,9 +240,16 @@ export function Deals() {
   useEffect(load, [stageF, dealType, agent, year, dq]);
 
   async function stage(d: any, s: string) {
+    const label = (k: string) => DEAL_STAGES.find((x) => x.key === k)?.label ?? k;
+    const cur = DEAL_STAGES.findIndex((x) => x.key === d.stage);
+    const next = DEAL_STAGES.findIndex((x) => x.key === s);
+    if (s === d.stage) return;
     if (s === 'CANCELLED' && !confirm('確定解約？物件會回到「委託中」，客戶回到「追蹤中」，這筆不再計入業績。')) return;
+    if (d.stage === 'CANCELLED' && !confirm(`取消解約，回到「${label(s)}」？物件、客戶會再改回「已成交」。`)) return;
+    if (d.stage !== 'CANCELLED' && next >= 0 && next < cur && !confirm(`進度改回「${label(s)}」？（點錯時用）\n「${label(d.stage)}」等後面階段的完成日期會清掉。`)) return;
     await api.put(`/deals/${d.id}`, { stage: s });
     load();
+    showToast(`進度已改為「${label(s)}」`);
   }
   async function remove(d: any) {
     if (!confirm('刪除這筆成交紀錄？（一般請用「解約」保留紀錄）')) return;
@@ -281,10 +293,15 @@ export function Deals() {
                     <button onClick={() => setEdit(d)} className="text-xs text-gray-500 hover:text-brand">服務費 {money(d.sellerFee + d.buyerFee)}</button>
                   </div>
                 </div>
-                {cancelled ? <div className="text-xs text-red-500 mt-2">已解約</div> : (
+                {cancelled ? (
+                  <div className="text-xs text-red-500 mt-2 flex items-center gap-2">已解約
+                    <button onClick={() => stage(d, 'SIGNED')} className="text-gray-500 hover:text-brand flex items-center gap-0.5"><Undo2 className="w-3 h-3" />取消解約（點錯時用）</button>
+                  </div>
+                ) : (
                   <div className="flex items-center gap-1 mt-3">
                     {DEAL_STAGES.map((s, i) => (
-                      <button key={s.key} onClick={() => i > idx && stage(d, s.key)} className={`flex-1 text-xs py-1.5 rounded-lg ${i <= idx ? 'bg-brand text-white' : 'bg-gray-100 text-gray-500 hover:bg-brand/10'}`}>
+                      <button key={s.key} onClick={() => stage(d, s.key)} title={i < idx ? '點錯了？按這裡改回這個階段' : i === idx ? '目前階段' : `進到「${s.label}」`}
+                        className={`flex-1 text-xs py-1.5 rounded-lg ${i < idx ? 'bg-brand text-white hover:bg-brand/80' : i === idx ? 'bg-brand text-white ring-2 ring-brand/30 cursor-default' : 'bg-gray-100 text-gray-500 hover:bg-brand/10'}`}>
                         {s.label}
                       </button>
                     ))}

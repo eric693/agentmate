@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Pencil, Share2, KeyRound, Eye, Handshake, BadgeDollarSign, Trash2, Phone, Copy, Building2, Sparkles, RefreshCw, Megaphone, FileText, LineChart } from 'lucide-react';
 import { CompletenessCard, DocumentsTab, PostingModal, RealPriceTab } from '../components/ListingExtras';
 import MandatePanel from '../components/MandatePanel';
+import { NotesPanel } from '../components/Notes';
 import api from '../api/client';
 import { HelpButton } from '../components/Layout';
 import { Badge, Empty, Toast, useToast } from '../components/ui';
@@ -13,7 +14,7 @@ import {
   daysUntil, fmtDate, layoutText, money, priceText,
 } from '../lib/labels';
 
-type Tab = 'showings' | 'offers' | 'matches' | 'realprice' | 'docs' | 'keys' | 'history';
+type Tab = 'notes' | 'showings' | 'offers' | 'matches' | 'realprice' | 'docs' | 'keys' | 'history';
 
 export default function ListingDetail() {
   const { id } = useParams();
@@ -25,6 +26,10 @@ export default function ListingDetail() {
   const [modal, setModal] = useState<null | 'edit' | 'showing' | 'offer' | 'deal' | 'posting' | { feedback: any } | { editShowing: any } | { editOffer: any }>(null);
   const [toast, showToast] = useToast();
   const [dealPrefill, setDealPrefill] = useState<{ clientId?: string; price?: string }>({});
+  const [noteCount, setNoteCount] = useState<number | null>(null);
+  useEffect(() => {
+    api.get(`/listings/${id}/notes`).then((r) => setNoteCount(r.data.length)).catch(() => {});
+  }, [id]);
 
   function load() {
     api.get(`/listings/${id}`).then((r) => setL(r.data)).catch(() => setL(false));
@@ -208,7 +213,7 @@ export default function ListingDetail() {
       )}
 
       <div id="tabs" className="mt-5 flex gap-1 overflow-x-auto">
-        {([['showings', `帶看（${l.showings.length}）`], ['offers', `出價（${l.offers.length}）`], ['matches', '適合的客戶'], ['realprice', '實價行情'], ['docs', `文件（${l.documents?.length ?? 0}）`], ['keys', '鑰匙紀錄'], ['history', '調價紀錄']] as [Tab, string][]).map(([k, label]) => (
+        {([['notes', `洽談紀錄${noteCount != null ? `（${noteCount}）` : ''}`], ['showings', `帶看（${l.showings.length}）`], ['offers', `出價（${l.offers.length}）`], ['matches', '適合的客戶'], ['realprice', '實價行情'], ['docs', `文件（${l.documents?.length ?? 0}）`], ['keys', '鑰匙紀錄'], ['history', '調價紀錄']] as [Tab, string][]).map(([k, label]) => (
           <button key={k} onClick={() => setTab(k)} className={`text-sm px-3 py-1.5 rounded-lg whitespace-nowrap ${tab === k ? 'bg-brand text-white' : 'bg-white text-gray-600 border border-gray-100'}`}>
             {k === 'matches' && <Sparkles className="w-3.5 h-3.5 inline mr-0.5" />}{k === 'realprice' && <LineChart className="w-3.5 h-3.5 inline mr-0.5" />}{k === 'docs' && <FileText className="w-3.5 h-3.5 inline mr-0.5" />}{label}
           </button>
@@ -271,6 +276,7 @@ export default function ListingDetail() {
             ))}
           </div>
         ))}
+        {tab === 'notes' && <NotesPanel listingId={l.id} onCount={setNoteCount} />}
         {tab === 'realprice' && <RealPriceTab l={l} />}
         {tab === 'docs' && <div className="space-y-3"><MandatePanel l={l} onChanged={load} /><DocumentsTab key={l.updatedAt} listingId={l.id} onChanged={load} /></div>}
         {tab === 'keys' && (l.keyLogs.length === 0 ? <Empty>沒有鑰匙借還紀錄</Empty> : (

@@ -8,6 +8,8 @@ exports.feeFromRate = feeFromRate;
 exports.matchScore = matchScore;
 exports.canSeeAllClients = canSeeAllClients;
 exports.completenessScore = completenessScore;
+exports.phoneKey = phoneKey;
+exports.findSamePhone = findSamePhone;
 const app_1 = require("../app");
 exports.PROPERTY_TYPE_ZH = {
     APARTMENT: '公寓', MANSION: '華廈', BUILDING: '電梯大樓', TOWNHOUSE: '透天', SUITE: '套房',
@@ -147,4 +149,18 @@ function completenessScore(l) {
     ];
     const total = checks.reduce((t, [, w]) => t + w, 0);
     return Math.round((checks.filter(([ok]) => ok).reduce((t, [, w]) => t + w, 0) / total) * 100);
+}
+/** 電話比對用：只留數字，+886 開頭換成 0（0912-345-678 與 0912345678 視為同一支） */
+function phoneKey(p) {
+    let d = String(p ?? '').replace(/\D/g, '');
+    if (d.startsWith('886'))
+        d = `0${d.slice(3)}`;
+    return d;
+}
+/** 在一群資料裡找同電話的（電話欄位可能有多支：phone、phone2） */
+function findSamePhone(rows, phone, fields = ['phone']) {
+    const k = phoneKey(phone);
+    if (k.length < 6)
+        return undefined;
+    return rows.find((r) => fields.some((f) => phoneKey(r[f]) === k));
 }

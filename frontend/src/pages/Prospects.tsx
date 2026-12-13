@@ -8,6 +8,7 @@ import { AgentFilter, AgentSelect, Badge, Empty, Field, Modal, SearchInput, Toas
 import { CITIES, PROPERTY_TYPES, daysUntil, fmtDate, priceText, toDateInput } from '../lib/labels';
 import { useAuth } from '../context/AuthContext';
 import { isAdmin } from '../lib/permissions';
+import { parseTwAddress } from '../lib/twAddress';
 
 export const PROSPECT_STATUS: Record<string, { label: string; cls: string }> = {
   NEW: { label: '新名單', cls: 'bg-gray-100 text-gray-600' },
@@ -126,15 +127,24 @@ function ProspectForm({ p, onClose, onSaved }: { p: any | null; onClose: () => v
     note: p?.note ?? '', agentId: p?.agent?.id ?? user?.id ?? '',
   });
   const [err, setErr] = useState('');
-  const set = (k: string, v: string) => setF({ ...f, [k]: v });
+  const [dup, setDup] = useState(false);
+  const set = (k: string, v: string) => { setF({ ...f, [k]: v }); if (k === 'phone') setDup(false); };
+  /** 地址打完 → 自動帶入縣市、行政區 */
+  function fillRegion() {
+    const r = parseTwAddress(f.address);
+    const r2 = r.city ? r : parseTwAddress(`${f.city}${f.address}`);
+    if (r2.city) setF((x) => (x.district && x.city === r2.city ? x : { ...x, city: r2.city!, district: r2.district ?? x.district }));
+  }
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    const body = { ...f, propertyType: f.propertyType || null, expectedPrice: f.expectedPrice || null, nextAt: f.nextAt ? new Date(`${f.nextAt}T09:00:00`).toISOString() : null };
+    setErr('');
+    const body = { ...f, propertyType: f.propertyType || null, expectedPrice: f.expectedPrice || null, nextAt: f.nextAt ? new Date(`${f.nextAt}T09:00:00`).toISOString() : null, allowDuplicate: dup };
     try {
       p ? await api.put(`/prospects/${p.id}`, body) : await api.post('/prospects', body);
       onSaved();
     } catch (e: any) {
       setErr(e.response?.data?.error ?? '儲存失敗');
+      if (e.response?.status === 409) setDup(true);
     }
   }
   return (
@@ -148,7 +158,7 @@ function ProspectForm({ p, onClose, onSaved }: { p: any | null; onClose: () => v
           <Field label="縣市"><select className="input" value={f.city} onChange={(e) => set('city', e.target.value)}>{CITIES.map((c) => <option key={c}>{c}</option>)}</select></Field>
           <Field label="行政區"><input className="input" value={f.district} onChange={(e) => set('district', e.target.value)} placeholder="中山區" /></Field>
         </div>
-        <Field label="地址"><input className="input" value={f.address} onChange={(e) => set('address', e.target.value)} placeholder="踩線看到的門牌，轉物件時必填" /></Field>
+        <Field label="地址（打完會自動帶入縣市、行政區）"><input className="input" value={f.address} onBlur={fillRegion} onChange={(e) => set('address', e.target.value)} placeholder="踩線看到的門牌，轉物件時必填" /></Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="社區"><input className="input" value={f.community} onChange={(e) => set('community', e.target.value)} /></Field>
           <Field label={`屋主期望（${f.dealType === 'SALE' ? '萬' : '元/月'}）`}><input className="input" type="number" step="any" value={f.expectedPrice} onChange={(e) => set('expectedPrice', e.target.value)} /></Field>
@@ -158,8 +168,8 @@ function ProspectForm({ p, onClose, onSaved }: { p: any | null; onClose: () => v
           {isAdmin(user) && <Field label="負責業務"><AgentSelect value={f.agentId} onChange={(v) => set('agentId', v)} /></Field>}
         </div>
         <Field label="備註"><textarea className="input min-h-[70px]" value={f.note} onChange={(e) => set('note', e.target.value)} placeholder="屋況、屋主想法、為什麼要賣…" /></Field>
-        {err && <p className="text-sm text-red-500">{err}</p>}
-        <div className="flex gap-2"><button type="button" onClick={onClose} className="btn-secondary flex-1">取消</button><button className="btn-primary flex-1">儲存</button></div>
+        {err && <p className="text-sm text-red-500">{err}{dup && '。請先確認是不是同一位屋主；確定要另外建立，請再按一次「仍要儲存」。'}</p>}
+        <div className="flex gap-2"><button type="button" onClick={onClose} className="btn-secondary flex-1">取消</button><button className="btn-primary flex-1">{dup ? '仍要儲存' : '儲存'}</button></div>
       </form>
     </Modal>
   );

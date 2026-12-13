@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Copy, Check, MessageCircle } from 'lucide-react';
+import { Copy, Check, MessageCircle, MessageSquareText, Bot } from 'lucide-react';
 import api from '../api/client';
 import { Page } from '../components/Layout';
 import { Field } from '../components/ui';
@@ -15,11 +15,16 @@ export default function Settings() {
   const [code, setCode] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState('');
+  const [oa, setOa] = useState({ lineAutoReply: '', lineEnabled: false, webhookUrl: '' });
+  const [sms, setSms] = useState({ smsEnabled: false, smsShowingConfirm: false, smsShowingRemind: false });
+  const [smsLogs, setSmsLogs] = useState<any[] | null>(null);
 
   useEffect(() => {
     api.get('/settings/store').then((r) => {
       setStoreName(r.data?.storeName ?? '');
       setWm({ watermark: r.data?.watermark ?? true, watermarkText: r.data?.watermarkText ?? '' });
+      setOa({ lineAutoReply: r.data?.lineAutoReply ?? '', lineEnabled: !!r.data?.lineEnabled, webhookUrl: r.data?.webhookUrl ?? '' });
+      setSms({ smsEnabled: !!r.data?.smsEnabled, smsShowingConfirm: !!r.data?.smsShowingConfirm, smsShowingRemind: !!r.data?.smsShowingRemind });
     }).catch(() => {});
     api.get('/line/binding').then((r) => setLine(r.data)).catch(() => {});
   }, []);
@@ -32,6 +37,15 @@ export default function Settings() {
     await api.put('/settings/store', { storeName, ...wm });
     await refresh();
     flash('已儲存店家資料');
+  }
+  async function saveOa() {
+    await api.put('/settings/store', { lineAutoReply: oa.lineAutoReply });
+    flash('已儲存 LINE 自動回覆');
+  }
+  async function saveSms(next: typeof sms) {
+    setSms(next);
+    await api.put('/settings/store', { smsShowingConfirm: next.smsShowingConfirm, smsShowingRemind: next.smsShowingRemind });
+    flash('已儲存簡訊設定');
   }
   async function savePhone() {
     await api.put('/auth/me', { phone });
@@ -68,6 +82,52 @@ export default function Settings() {
             )}
             <p className="text-xs text-gray-400 -mt-1">在物件頁按「一鍵刊登 → 下載全部照片」時，照片會印上浮水印（原圖不會被改動）。</p>
             <button onClick={saveStore} className="btn-primary text-sm">儲存</button>
+          </div>
+        )}
+        {isAdmin(user) && (
+          <div className="card space-y-3">
+            <h2 className="font-semibold text-gray-700 flex items-center gap-2"><Bot className="w-4 h-4 text-green-600" />公司 LINE 官方帳號・自動回覆</h2>
+            <p className="text-xs text-gray-400">
+              客人加好友或傳訊息時自動回覆（同一位客人一天回一次）；客人傳物件編號（例如 S0001）會直接收到物件資料與照片連結。
+              客人的訊息也會轉傳到店長的 LINE，請到 LINE 官方帳號後台回覆。
+            </p>
+            {!oa.lineEnabled && <div className="text-xs text-orange-600 bg-orange-50 rounded-xl p-2">系統還沒設定 LINE 官方帳號，設定後才會生效。</div>}
+            <Field label="自動回覆內容（空白 = 系統預設）">
+              <textarea className="input min-h-[100px]" value={oa.lineAutoReply} onChange={(e) => setOa({ ...oa, lineAutoReply: e.target.value })} maxLength={1000}
+                placeholder={`您好，感謝您聯繫${storeName || '我們'}！專人會盡快回覆您。想看物件可以直接傳物件編號（例如 S0001）。`} />
+            </Field>
+            {oa.webhookUrl && <p className="text-[11px] text-gray-400 break-all">Webhook 網址（LINE Developers 後台要填這個、並開啟 Use webhook）：{oa.webhookUrl}</p>}
+            <button onClick={saveOa} className="btn-primary text-sm">儲存</button>
+          </div>
+        )}
+        {isAdmin(user) && (
+          <div className="card space-y-3">
+            <h2 className="font-semibold text-gray-700 flex items-center gap-2"><MessageSquareText className="w-4 h-4 text-brand" />簡訊自動發送</h2>
+            {!sms.smsEnabled && <div className="text-xs text-orange-600 bg-orange-50 rounded-xl p-2">系統還沒設定簡訊帳號（三竹簡訊），開啟後也不會真的發出。請聯絡系統管理員設定。</div>}
+            <label className="flex items-start gap-2 text-sm text-gray-700">
+              <input type="checkbox" className="mt-1" checked={sms.smsShowingConfirm} onChange={(e) => saveSms({ ...sms, smsShowingConfirm: e.target.checked })} />
+              <span>預約帶看後，自動傳確認簡訊給客戶<span className="block text-xs text-gray-400">內容：看屋時間、案名、區域、負責業務電話（不含完整門牌）</span></span>
+            </label>
+            <label className="flex items-start gap-2 text-sm text-gray-700">
+              <input type="checkbox" className="mt-1" checked={sms.smsShowingRemind} onChange={(e) => saveSms({ ...sms, smsShowingRemind: e.target.checked })} />
+              <span>帶看前一天晚上 6 點，自動傳提醒簡訊給客戶</span>
+            </label>
+            <p className="text-xs text-gray-400">業務也可以在客戶頁、屋主卡片按「簡訊」手動發送。只能發給 09 開頭的手機。</p>
+            <button onClick={() => api.get('/sms/logs').then((r) => setSmsLogs(r.data))} className="text-xs text-brand">看最近的簡訊紀錄</button>
+            {smsLogs && (smsLogs.length === 0 ? <p className="text-xs text-gray-400">還沒有簡訊紀錄</p> : (
+              <div className="divide-y divide-gray-50 text-xs max-h-64 overflow-y-auto">
+                {smsLogs.map((s) => (
+                  <div key={s.id} className="py-1.5">
+                    <div className="flex justify-between text-gray-400">
+                      <span>{new Date(s.createdAt).toLocaleString('zh-TW', { hour12: false })}・{s.phone}・{{ MANUAL: '手動', SHOWING_CONFIRM: '帶看確認', SHOWING_REMIND: '帶看提醒' }[s.kind as string] ?? s.kind}</span>
+                      <span className={s.status === 'SENT' ? 'text-green-600' : 'text-red-500'}>{{ SENT: '已送出', FAILED: '失敗', DISABLED: '未設定帳號' }[s.status as string] ?? s.status}</span>
+                    </div>
+                    <div className="text-gray-600 truncate" title={s.body}>{s.body}</div>
+                    {s.error && s.status === 'FAILED' && <div className="text-red-400">{s.error}</div>}
+                  </div>
+                ))}
+              </div>
+            ))}
           </div>
         )}
         <div className="card space-y-3">

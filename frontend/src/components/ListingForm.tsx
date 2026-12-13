@@ -4,6 +4,7 @@ import api from '../api/client';
 import { Listing, Owner } from '../types';
 import { CITIES, KEY_STATUS, LISTING_FEATURES, LISTING_STATUS, PROPERTY_TYPES, toDateInput } from '../lib/labels';
 import { shrinkImage } from '../lib/image';
+import { parseTwAddress } from '../lib/twAddress';
 import { AgentSelect, Chips, Field, Modal } from './ui';
 import { useAuth } from '../context/AuthContext';
 
@@ -84,7 +85,8 @@ export default function ListingForm({ listing, onClose, onSaved }: { listing?: L
     try {
       let ownerId = f.ownerId;
       if (newOwner?.name && newOwner.phone) {
-        const { data } = await api.post('/owners', { ...newOwner, allowDuplicate: true });
+        // 同電話的屋主已經存在 → 直接沿用，不重複建立
+        const { data } = await api.post('/owners', { ...newOwner, reuseExisting: true });
         ownerId = data.id;
       }
       const body = { ...f, ownerId: ownerId || null, mandateStart: f.mandateStart || null, mandateEnd: f.mandateEnd || null, mandateType: f.status === 'DEVELOPING' && !f.mandateEnd ? null : f.mandateType };
@@ -95,6 +97,14 @@ export default function ListingForm({ listing, onClose, onSaved }: { listing?: L
     } finally {
       setSaving(false);
     }
+  }
+
+  /** 地址打完 → 自動帶入縣市、行政區（行政區已經有填就不動） */
+  function fillRegion() {
+    const r = parseTwAddress(f.address);
+    const r2 = r.city ? r : parseTwAddress(`${f.city}${f.address}`);
+    if (!r2.city) return;
+    setF((p) => (p.district && p.city === r2.city ? p : { ...p, city: r2.city, district: r2.district ?? p.district }));
   }
 
   const num = (k: string, label: string, props: Record<string, unknown> = {}) => (
@@ -132,7 +142,7 @@ export default function ListingForm({ listing, onClose, onSaved }: { listing?: L
           </Field>
           {text('district', '行政區 *', { placeholder: '中山區' })}
           <div className="col-span-2">{text('community', '社區名稱')}</div>
-          <div className="col-span-2">{text('address', '完整地址 *（不公開）')}</div>
+          <div className="col-span-2">{text('address', '完整地址 *（不公開，會自動帶入縣市、行政區）', { onBlur: () => fillRegion() })}</div>
           <div className="col-span-2">{text('addressPublic', '對外顯示地址', { placeholder: '例：中山區南京東路二段' })}</div>
         </section>
 

@@ -7,6 +7,7 @@ import { Page } from '../components/Layout';
 import { Badge, Empty, ExportButton } from '../components/ui';
 import { exportXlsx } from '../lib/download';
 import ClientForm from '../components/ClientForm';
+import { RegionFilter } from '../components/RegionFilter';
 import { CLIENT_STATUS, GRADE_CLS, PROPERTY_TYPES, budgetText, daysUntil, fmtDate } from '../lib/labels';
 
 export default function Clients() {
@@ -22,9 +23,10 @@ export default function Clients() {
   const [dealType, setDealType] = useState('');
   const [due, setDue] = useState(params.get('due') === '1');
   const [q, setQ] = useState('');
+  const [region, setRegion] = useState({ city: '', district: '' });
   const [showAdd, setShowAdd] = useState(false);
 
-  const filterKey = JSON.stringify([status, grade, dealType, due, q]);
+  const filterKey = JSON.stringify([status, grade, dealType, due, q, region]);
   const lastKey = useRef(filterKey);
   useEffect(() => {
     // 篩選改變 → 回到第 1 頁（由下一輪載入）
@@ -40,6 +42,8 @@ export default function Clients() {
       if (dealType) p.set('dealType', dealType);
       if (due) p.set('due', '1');
       if (q.trim()) p.set('q', q.trim());
+      if (region.city) p.set('city', region.city);
+      if (region.district) p.set('district', region.district);
       p.set('page', String(page));
       p.set('size', '30');
       if (page > 1) setMore(true);
@@ -56,7 +60,7 @@ export default function Clients() {
       <div className="flex gap-2 mb-4 flex-wrap">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="w-4 h-4 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input className="input pl-9" placeholder="搜尋姓名、電話、需求" value={q} onChange={(e) => setQ(e.target.value)} />
+          <input className="input pl-9" placeholder="搜尋姓名、電話、地址、需求、身分證" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
         <select className="input w-auto" value={status} onChange={(e) => setStatus(e.target.value)}>
           <option value="">全部狀態</option>
@@ -72,6 +76,7 @@ export default function Clients() {
           <AlarmClock className="w-4 h-4" />今天要追蹤
         </button>
       </div>
+      <RegionFilter of="clients" value={region} onChange={setRegion} />
 
       {loading ? <div className="text-sm text-gray-400 py-10 text-center">載入中...</div> : list.length === 0 ? <Empty>沒有符合的客戶</Empty> : (
         <div className="bg-white rounded-2xl border border-gray-100 divide-y divide-gray-50">
@@ -89,7 +94,7 @@ export default function Clients() {
                   <div className="text-xs text-gray-500 truncate">
                     {[c.districts.join('、') || c.cities.join('、'), c.propertyTypes.map((t) => PROPERTY_TYPES[t]).join('/'), budgetText(c.dealType, c.budgetMin, c.budgetMax), c.roomsMin ? `${c.roomsMin}房+` : ''].filter(Boolean).join('・')}
                   </div>
-                  <div className="text-xs text-gray-400">{c.agent?.name ?? '未指派'}・帶看 {c._count?.showings ?? 0} 次{c.lastContactAt ? `・上次聯繫 ${fmtDate(c.lastContactAt)}` : ''}</div>
+                  <div className="text-xs text-gray-400">{c.district ? `住 ${c.city}${c.district}・` : ''}{c.agent?.name ?? '未指派'}・帶看 {c._count?.showings ?? 0} 次{c.lastContactAt ? `・上次聯繫 ${fmtDate(c.lastContactAt)}` : ''}</div>
                 </div>
                 <div className="text-right text-xs">
                   {d !== null && c.status === 'ACTIVE' && (

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import InstallPrompt from './InstallPrompt';
+import NotificationCenter from './NotificationCenter';
 import { can, isAdmin } from '../lib/permissions';
 import { helpFor } from '../lib/help';
 
@@ -87,6 +88,7 @@ export default function Layout() {
   return (
     <div className="flex h-screen bg-warm overflow-hidden">
       <InstallPrompt />
+      <NotificationCenter />
       <aside className="hidden md:flex flex-col w-56 bg-white border-r border-gray-100 flex-shrink-0">{sidebar}</aside>
 
       {open && (

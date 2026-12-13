@@ -81,6 +81,21 @@ export function postingTexts(l: L, agent: { name?: string; phone?: string | null
       ].filter((x) => x !== '').join('\n'),
     },
     {
+      key: 'housefun', name: '好房網', hint: '標題 30 字內；「物件介紹」欄貼內文，特色可勾選對應標籤',
+      title: `${l.title}｜${shortSpec}`.slice(0, 30),
+      body: [
+        `■ ${l.title}（${sale ? '出售' : '出租'}）`,
+        `■ ${area}`,
+        `■ ${sale ? '總價' : '租金'}：${price}`,
+        '',
+        ...spec.map(([k, v]) => `・${k}：${v}`),
+        feats.length ? `\n【特色】${feats.join('／')}` : '',
+        desc ? `\n【物件介紹】\n${desc}` : '',
+        contact ? `\n【聯絡】${contact}` : '',
+        `物件編號 ${l.code}`,
+      ].filter((x) => x !== '').join('\n'),
+    },
+    {
       key: 'rakuya', name: '樂屋網', hint: '標題 25 字內；「物件特色」欄可貼特色，「詳細介紹」貼內文',
       title: `${l.title}｜${shortSpec}`.slice(0, 25),
       body: [

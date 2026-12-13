@@ -204,7 +204,7 @@ async function main() {
     [7, 'chen', 'LINE', '傳大安森林公園那間照片，要等太太來台灣再看', 7], [12, 'wang', '電話', '客戶表示預算不夠，暫停', 40],
   ];
   for (const [ci, agent, method, content, ago] of fu) {
-    await prisma.followUp.create({ data: { clientId: clients[ci].id, userId: agents[agent], method, content, createdAt: daysAgo(ago, 15) } });
+    await prisma.followUp.create({ data: { storeId: clients[ci].storeId, clientId: clients[ci].id, userId: agents[agent], method, content, createdAt: daysAgo(ago, 15) } });
   }
 
   // ── 帶看 ──
