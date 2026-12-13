@@ -19,6 +19,8 @@ exports.FIELD_ZH = {
     counterPrice: '屋主回價', deposit: '斡旋金', validUntil: '有效期限', kind: '方式', scheduledAt: '帶看時間', interest: '喜好度',
     feedback: '回饋', ownerName: '屋主', expectedPrice: '期望價', source: '來源', nextAt: '下次追蹤', role: '角色',
     permissions: '權限', active: '啟用', email: '帳號', storeName: '店名', listingId: '物件', watermark: '照片浮水印', watermarkText: '浮水印文字',
+    urgency: '緊急程度', trade: '工種', assignee: '維修人員', doneAt: '完成日', result: '維修結果', accepted: '驗收',
+    liability: '費用歸屬', cost: '內部成本', quote: '外部報價', billed: '已請款', location: '位置', donePhotos: '完工照片數',
 };
 function norm(v) {
     if (v === undefined)

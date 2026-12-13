@@ -28,6 +28,7 @@ model User {
   active          Boolean   @default(true)
   lastLoginAt     DateTime?
   storeName       String? // 店名（店長填，顯示在分享頁）
+  repairToken     String?   @unique // 公開報修表單連結
   realPriceCities String[]  @default([]) // 店長設定：要匯入實價登錄的縣市（空 = 依物件縣市）
   watermark       Boolean   @default(true) // 照片打包下載時印上浮水印
   watermarkText   String? // 浮水印文字（空 = 店名）
@@ -171,15 +172,15 @@ model Listing {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  owner     Owner?            @relation(fields: [ownerId], references: [id], onDelete: SetNull)
-  agent     User?             @relation("ListingAgent", fields: [agentId], references: [id], onDelete: SetNull)
-  showings  Showing[]
-  offers    Offer[]
-  deals     Deal[]
-  keyLogs   KeyLog[]
-  priceLogs PriceLog[]
-  documents ListingDocument[]
-  prospects Prospect[]
+  owner        Owner?            @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  agent        User?             @relation("ListingAgent", fields: [agentId], references: [id], onDelete: SetNull)
+  showings     Showing[]
+  offers       Offer[]
+  deals        Deal[]
+  keyLogs      KeyLog[]
+  priceLogs    PriceLog[]
+  documents    ListingDocument[]
+  prospects    Prospect[]
   mandateSigns MandateSign[]
 
   @@unique([storeId, code])
@@ -501,11 +502,11 @@ model AuditLog {
   storeId   String
   userId    String?
   userName  String?
-  action    String   // create / update / delete
-  entity    String   // listing / client / owner / deal / offer / showing / prospect / document / user
+  action    String // create / update / delete
+  entity    String // listing / client / owner / deal / offer / showing / prospect / document / user
   entityId  String
-  label     String?  // 例：S0001 南京首璽
-  changes   Json?    // { 欄位: [舊值, 新值] }
+  label     String? // 例：S0001 南京首璽
+  changes   Json? // { 欄位: [舊值, 新值] }
   createdAt DateTime @default(now())
 
   @@index([storeId, createdAt])
@@ -536,4 +537,85 @@ model MandateSign {
   createdBy User?   @relation(fields: [createdById], references: [id], onDelete: SetNull)
 
   @@index([listingId])
+}
+
+/// 維修管理：長租／日租物件（站點）
+enum RepairKind {
+  LONG // 長租
+  DAILY // 日租
+}
+
+model RepairSite {
+  id        String     @id @default(cuid())
+  storeId   String
+  kind      RepairKind @default(LONG)
+  name      String // 物件簡稱
+  address   String?
+  rooms     String[]   @default([])
+  note      String?
+  createdAt DateTime   @default(now())
+
+  cases RepairCase[]
+
+  @@unique([storeId, kind, name])
+}
+
+/// 維修案件（報修 → 派工 → 完工 → 驗收 → 請款）
+model RepairCase {
+  id            String     @id @default(cuid())
+  storeId       String
+  caseNo        String // 長-0001 / 日-0001
+  kind          RepairKind @default(LONG)
+  siteId        String?
+  address       String?
+  location      String? // 房號／位置
+  description   String
+  urgency       String     @default("MID") // HIGH / MID / LOW
+  reporter      String?
+  reporterPhone String?
+  trade         String? // 工種
+  assignee      String? // 指派維修人員
+  assigneePhone String?
+  scheduledAt   DateTime? // 預計維修日期
+  status        String     @default("PENDING") // PENDING 待處理 / SCHEDULED 已派工 / IN_PROGRESS 處理中 / DONE 已完工 / ACCEPTED 已驗收 / CANCELLED 取消
+  reportedAt    DateTime   @default(now()) // 通報日期
+  doneAt        DateTime? // 實際完成日期
+  photos        String[]   @default([]) // 報修照片／影片連結
+  result        String? // 維修結果說明
+  accepted      Boolean    @default(false) // 管理單位已驗收
+  liability     String? // 費用責任歸屬
+  cost          Decimal?   @db.Decimal(12, 0) // 內部成本
+  quote         Decimal?   @db.Decimal(12, 0) // 外部報價
+  donePhotos    String[]   @default([])
+  billed        Boolean    @default(false) // 已請款
+  billedAt      DateTime?
+  billItems     Json? // 請款明細 [{item, qty, unit, price, note}]
+  note          String?
+  source        String? // 手動 / 報修表單 / 匯入
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  site RepairSite? @relation(fields: [siteId], references: [id], onDelete: SetNull)
+
+  @@unique([storeId, caseNo])
+  @@index([storeId, status])
+}
+
+/// 備品進出紀錄
+model SpareLog {
+  id        String   @id @default(cuid())
+  storeId   String
+  name      String // 品名
+  date      DateTime @default(now())
+  type      String   @default("IN") // IN 入庫 / OUT 領用
+  category  String?
+  qty       Int      @default(1)
+  unitPrice Decimal? @db.Decimal(12, 0)
+  taker     String?
+  location  String?
+  caseNo    String?
+  note      String?
+  createdAt DateTime @default(now())
+
+  @@index([storeId, date])
 }

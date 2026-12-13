@@ -24,7 +24,12 @@ import {
 } from '../controllers/prospectController';
 import { listDocuments, uploadDocument, updateDocument, downloadDocument, deleteDocument, photosZip } from '../controllers/documentController';
 import { listAudit } from '../controllers/auditController';
-import { exportListings, exportClients, exportDeals, exportPerformance } from '../controllers/exportController';
+import { exportListings, exportClients, exportDeals, exportPerformance, exportRepairs } from '../controllers/exportController';
+import {
+  listRepairs, getRepair, createRepair, updateRepair, deleteRepair, repairStats, repairOptions,
+  listSites, createSite, updateSite, deleteSite, listSpares, createSpare, updateSpare, deleteSpare,
+  getReportLink, resetReportLink, publicRepairForm, submitPublicRepair,
+} from '../controllers/repairController';
 import { listMandateSigns, createMandateSign, cancelMandateSign, getMandateByToken, signMandateByToken, mandatePdfByToken } from '../controllers/mandateController';
 import { dashboard, calendar, performance, getStore, updateStore, publicListing } from '../controllers/overviewController';
 
@@ -137,6 +142,30 @@ router.get('/deals/export.xlsx', requireAuth, exportDeals);
 router.post('/deals', requireAuth, createDeal);
 router.put('/deals/:id', requireAuth, updateDeal);
 router.delete('/deals/:id', requireAuth, deleteDeal);
+
+// ── 維修管理 ──
+router.get('/repairs', requireAuth, listRepairs);
+router.get('/repairs/stats', requireAuth, repairStats);
+router.get('/repairs/options', requireAuth, repairOptions);
+router.get('/repairs/export.xlsx', requireAuth, exportRepairs);
+router.get('/repairs/report-link', requireAuth, getReportLink);
+router.post('/repairs/report-link', requireAuth, resetReportLink);
+router.get('/repairs/sites', requireAuth, listSites);
+router.post('/repairs/sites', requireAuth, createSite);
+router.put('/repairs/sites/:id', requireAuth, updateSite);
+router.delete('/repairs/sites/:id', requireAuth, deleteSite);
+router.get('/repairs/spares', requireAuth, listSpares);
+router.post('/repairs/spares', requireAuth, createSpare);
+router.put('/repairs/spares/:id', requireAuth, updateSpare);
+router.delete('/repairs/spares/:id', requireAuth, deleteSpare);
+router.post('/repairs', requireAuth, createRepair);
+router.get('/repairs/:id', requireAuth, getRepair);
+router.put('/repairs/:id', requireAuth, updateRepair);
+router.delete('/repairs/:id', requireAuth, deleteRepair);
+
+// ── 公開：房客報修表單 ──
+router.get('/public/repair/:token', publicRepairForm);
+router.post('/public/repair/:token', submitPublicRepair);
 
 // ── 公開：物件分享頁 ──
 router.get('/public/listings/:token', publicListing);

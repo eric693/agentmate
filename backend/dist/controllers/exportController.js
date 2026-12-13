@@ -7,12 +7,14 @@ exports.exportListings = exportListings;
 exports.exportClients = exportClients;
 exports.exportDeals = exportDeals;
 exports.exportPerformance = exportPerformance;
+exports.exportRepairs = exportRepairs;
 // 匯出 Excel：物件、客戶、成交、業績報表。沿用各列表的篩選條件（畫面上篩了什麼，就匯出什麼）。
 const exceljs_1 = __importDefault(require("exceljs"));
 const listingController_1 = require("./listingController");
 const peopleController_1 = require("./peopleController");
 const pipelineController_1 = require("./pipelineController");
 const overviewController_1 = require("./overviewController");
+const repairController_1 = require("./repairController");
 const domain_1 = require("../services/domain");
 const dates_1 = require("../utils/dates");
 const PT = {
@@ -162,4 +164,26 @@ async function exportPerformance(req, res) {
         stage: DS[x.stage] ?? x.stage, splits: x.splits,
     })));
     await send(res, wb, '業績報表');
+}
+const RS = { PENDING: '待處理', SCHEDULED: '已派工', IN_PROGRESS: '處理中', DONE: '已完工', ACCEPTED: '已驗收', CANCELLED: '取消' };
+const UG = { HIGH: '高', MID: '中', LOW: '低' };
+async function exportRepairs(req, res) {
+    const list = await capture(repairController_1.listRepairs, req);
+    const wb = book();
+    sheet(wb, '維修案件', [
+        { header: '案件編號', key: 'caseNo', width: 10 }, { header: '長／日', key: 'kind', width: 7 }, { header: '通報日期', key: 'reportedAt', width: 12 },
+        { header: '物件', key: 'site', width: 16 }, { header: '維修地址', key: 'address', width: 30 }, { header: '位置', key: 'location', width: 12 },
+        { header: '問題描述', key: 'description', width: 40 }, { header: '緊急程度', key: 'urgency', width: 8 }, { header: '通報人', key: 'reporter', width: 10 },
+        { header: '聯絡方式', key: 'reporterPhone', width: 14 }, { header: '工種', key: 'trade', width: 10 }, { header: '維修人員', key: 'assignee', width: 10 },
+        { header: '維修人員電話', key: 'assigneePhone', width: 14 }, { header: '預計維修日', key: 'scheduledAt', width: 12 }, { header: '狀態', key: 'status', width: 8 },
+        { header: '完成日', key: 'doneAt', width: 12 }, { header: '維修結果', key: 'result', width: 30 }, { header: '驗收', key: 'accepted', width: 7 },
+        { header: '費用歸屬', key: 'liability', width: 16 }, { header: '內部成本', key: 'cost', fmt: '#,##0' }, { header: '外部報價', key: 'quote', fmt: '#,##0' },
+        { header: '已請款', key: 'billed', width: 7 }, { header: '報修照片', key: 'photos', width: 30 }, { header: '完工照片', key: 'donePhotos', width: 30 },
+        { header: '備註', key: 'note', width: 24 },
+    ], list.map((r) => ({
+        ...r, kind: r.kind === 'DAILY' ? '日租' : '長租', reportedAt: d(r.reportedAt), site: r.site?.name ?? '', urgency: UG[r.urgency] ?? r.urgency,
+        scheduledAt: d(r.scheduledAt), status: RS[r.status] ?? r.status, doneAt: d(r.doneAt), accepted: r.accepted ? '是' : '', cost: n(r.cost), quote: n(r.quote),
+        billed: r.billed ? '是' : '', photos: (r.photos ?? []).join('\n'), donePhotos: (r.donePhotos ?? []).join('\n'),
+    })));
+    await send(res, wb, '維修案件');
 }

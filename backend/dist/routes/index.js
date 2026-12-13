@@ -14,6 +14,7 @@ const prospectController_1 = require("../controllers/prospectController");
 const documentController_1 = require("../controllers/documentController");
 const auditController_1 = require("../controllers/auditController");
 const exportController_1 = require("../controllers/exportController");
+const repairController_1 = require("../controllers/repairController");
 const mandateController_1 = require("../controllers/mandateController");
 const overviewController_1 = require("../controllers/overviewController");
 const router = (0, express_1.Router)();
@@ -115,6 +116,28 @@ router.get('/deals/export.xlsx', auth_1.requireAuth, exportController_1.exportDe
 router.post('/deals', auth_1.requireAuth, pipelineController_1.createDeal);
 router.put('/deals/:id', auth_1.requireAuth, pipelineController_1.updateDeal);
 router.delete('/deals/:id', auth_1.requireAuth, pipelineController_1.deleteDeal);
+// ── 維修管理 ──
+router.get('/repairs', auth_1.requireAuth, repairController_1.listRepairs);
+router.get('/repairs/stats', auth_1.requireAuth, repairController_1.repairStats);
+router.get('/repairs/options', auth_1.requireAuth, repairController_1.repairOptions);
+router.get('/repairs/export.xlsx', auth_1.requireAuth, exportController_1.exportRepairs);
+router.get('/repairs/report-link', auth_1.requireAuth, repairController_1.getReportLink);
+router.post('/repairs/report-link', auth_1.requireAuth, repairController_1.resetReportLink);
+router.get('/repairs/sites', auth_1.requireAuth, repairController_1.listSites);
+router.post('/repairs/sites', auth_1.requireAuth, repairController_1.createSite);
+router.put('/repairs/sites/:id', auth_1.requireAuth, repairController_1.updateSite);
+router.delete('/repairs/sites/:id', auth_1.requireAuth, repairController_1.deleteSite);
+router.get('/repairs/spares', auth_1.requireAuth, repairController_1.listSpares);
+router.post('/repairs/spares', auth_1.requireAuth, repairController_1.createSpare);
+router.put('/repairs/spares/:id', auth_1.requireAuth, repairController_1.updateSpare);
+router.delete('/repairs/spares/:id', auth_1.requireAuth, repairController_1.deleteSpare);
+router.post('/repairs', auth_1.requireAuth, repairController_1.createRepair);
+router.get('/repairs/:id', auth_1.requireAuth, repairController_1.getRepair);
+router.put('/repairs/:id', auth_1.requireAuth, repairController_1.updateRepair);
+router.delete('/repairs/:id', auth_1.requireAuth, repairController_1.deleteRepair);
+// ── 公開：房客報修表單 ──
+router.get('/public/repair/:token', repairController_1.publicRepairForm);
+router.post('/public/repair/:token', repairController_1.submitPublicRepair);
 // ── 公開：物件分享頁 ──
 router.get('/public/listings/:token', overviewController_1.publicListing);
 // ── 公開：屋主線上簽委託書 ──

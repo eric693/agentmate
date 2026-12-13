@@ -14,6 +14,7 @@ exports.MODULES = [
     { key: 'showings', label: '帶看' },
     { key: 'offers', label: '出價' },
     { key: 'deals', label: '成交' },
+    { key: 'repairs', label: '維修管理（報修、派工、請款、備品）' },
     { key: 'reports', label: '業績報表（全店）' },
     { key: 'settings', label: '設定（店家資料、LINE 綁定）' },
 ];
@@ -33,6 +34,7 @@ const PATH_MODULES = [
     [/^\/showings/, 'showings'],
     [/^\/offers/, 'offers'],
     [/^\/deals/, 'deals'],
+    [/^\/repairs/, 'repairs'],
     [/^\/reports/, 'reports'],
     [/^\/settings/, 'settings'],
 ];

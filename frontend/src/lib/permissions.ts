@@ -11,6 +11,7 @@ const ROUTE_MODULES: [RegExp, string][] = [
   [/^\/showings/, 'showings'],
   [/^\/offers/, 'offers'],
   [/^\/deals/, 'deals'],
+  [/^\/repairs/, 'repairs'],
   [/^\/reports/, 'reports'],
   [/^\/settings/, 'settings'],
 ];

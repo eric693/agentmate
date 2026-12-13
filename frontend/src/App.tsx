@@ -24,6 +24,8 @@ const Prospects = lazy(() => import('./pages/Prospects'));
 const RealPrice = lazy(() => import('./pages/RealPrice'));
 const Audit = lazy(() => import('./pages/Audit'));
 const SignMandate = lazy(() => import('./pages/SignMandate'));
+const Repairs = lazy(() => import('./pages/Repairs'));
+const PublicRepair = lazy(() => import('./pages/PublicRepair'));
 
 const Loading = () => <div className="flex items-center justify-center py-24 text-gray-400 text-sm">載入中...</div>;
 const S = ({ children }: { children: React.ReactNode }) => <Suspense fallback={<Loading />}>{children}</Suspense>;
@@ -59,6 +61,7 @@ const PAGES: [string, React.ReactNode][] = [
   ['showings', <Showings />],
   ['offers', <Offers />],
   ['deals', <Deals />],
+  ['repairs', <Repairs />],
   ['reports', <Reports />],
   ['settings', <Settings />],
   ['accounts', <Accounts />],
@@ -73,6 +76,7 @@ export default function App() {
           <Route path="/login" element={<Login />} />
           <Route path="/l/:token" element={<S><PublicListing /></S>} />
           <Route path="/sign/:token" element={<S><SignMandate /></S>} />
+          <Route path="/repair/:token" element={<S><PublicRepair /></S>} />
           <Route path="/" element={<PrivateRoute><Layout /></PrivateRoute>}>
             <Route index element={<Gate><S><Dashboard /></S></Gate>} />
             {PAGES.map(([p, el]) => <Route key={p} path={p} element={<Gate><S>{el}</S></Gate>} />)}
