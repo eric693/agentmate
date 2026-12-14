@@ -1,5 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.mineOnly = mineOnly;
 exports.listShowings = listShowings;
 exports.createShowing = createShowing;
 exports.updateShowing = updateShowing;
@@ -8,6 +9,7 @@ exports.listOffers = listOffers;
 exports.createOffer = createOffer;
 exports.updateOffer = updateOffer;
 exports.deleteOffer = deleteOffer;
+exports.scopeDeals = scopeDeals;
 exports.listDeals = listDeals;
 exports.createDeal = createDeal;
 exports.updateDeal = updateDeal;

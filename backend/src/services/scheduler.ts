@@ -6,10 +6,12 @@ import { startOfTodayTaipei, DAY_MS, fmtTaipei } from '../utils/dates';
 import { allStoreCities, startImport } from './realPriceService';
 import { cleanupOrphanFiles } from './cleanup';
 import { smsShowingRemind } from './showingSms';
+import { DEAL_SOP, SopState, sopChecks } from './sopDefs';
 
 // 自動提醒（LINE 推播給負責業務，業務沒綁就給店長）：
 //   每 10 分鐘：2 小時內的帶看提醒
-//   每天 09:00：委託到期（30/14/7/1 天前）、委託過期自動標「委託到期」、出價逾期、今日要追蹤的客戶與開發
+//   每天 09:00：委託到期（30/14/7/1 天前）、委託過期自動標「委託到期」、出價逾期、今日要追蹤的客戶與開發、
+//              簽約後 15／30 日內法規申報（剩 3 天、當天、逾期 1 天各一次，SOP 勾完就不再提醒）
 //   每月 2、12、22 日 04:30：更新實價登錄（內政部每 10 天更新一次，含本期最新資料）
 //   每天 03:40：清掉沒用到的照片與文件檔
 //   每天 18:00：明天的帶看發簡訊提醒客戶（店長在設定開啟才發）
@@ -45,7 +47,7 @@ export async function remindShowings(now = new Date()) {
 export async function dailyJobs(now = new Date()) {
   const today = startOfTodayTaipei(now);
   const tomorrow = new Date(today.getTime() + DAY_MS);
-  const result = { mandate: 0, expired: 0, offers: 0, followUps: 0 };
+  const result = { mandate: 0, expired: 0, offers: 0, followUps: 0, filings: 0 };
 
   // 委託到期提醒
   for (const days of [30, 14, 7, 1]) {
@@ -109,6 +111,26 @@ export async function dailyJobs(now = new Date()) {
     if (!(await once(`prospect:${agentId}:${today.toISOString().slice(0, 10)}`))) continue;
     const lines = list.slice(0, 20).map((p) => `・${p.ownerName} ${p.phone ?? ''}${p.address ? `（${p.address}）` : ''}`);
     await sendUserMessage(agentId, `🏠 今天要追蹤 ${list.length} 筆開發\n\n${lines.join('\n')}${list.length > 20 ? `\n…還有 ${list.length - 20} 筆` : ''}\n\n${config.appUrl}/prospects?due=1`);
+  }
+
+  // 法規申報（簽約點交 SOP 的 15／30 日項目）
+  const deals = await prisma.deal.findMany({
+    where: { stage: { not: 'CANCELLED' }, signedAt: { gte: new Date(today.getTime() - 35 * DAY_MS) } },
+    include: { listing: true, client: true, splits: { orderBy: { percent: 'desc' } } },
+  });
+  for (const d of deals) {
+    const done = ((d.sop ?? {}) as SopState).c ?? {};
+    for (const i of sopChecks(DEAL_SOP, d.dealType)) {
+      if (!i.dueDays || done[i.key]) continue;
+      const left = Math.round((startOfTodayTaipei(d.signedAt).getTime() + i.dueDays * DAY_MS - today.getTime()) / DAY_MS);
+      if (![3, 0, -1].includes(left)) continue;
+      if (!(await once(`filing:${d.id}:${i.key}:${left}`))) continue;
+      await sendAgentOrStore(
+        d.splits[0]?.userId ?? null, d.storeId,
+        `🧾 ${i.label}${left < 0 ? '已逾期' : left === 0 ? '今天到期' : `剩 ${left} 天`}\n\n${d.listing.code} ${d.listing.title}${d.client ? `\n客戶：${d.client.name}` : ''}\n${fmtTaipei(d.signedAt, false)} 簽約，${i.hint}\n\n完成後到成交的 SOP 打勾就不會再提醒。\n${config.appUrl}/deals?sop=${d.id}`,
+      );
+      result.filings++;
+    }
   }
   return result;
 }

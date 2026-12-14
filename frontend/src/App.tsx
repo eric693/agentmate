@@ -26,6 +26,8 @@ const Audit = lazy(() => import('./pages/Audit'));
 const SignMandate = lazy(() => import('./pages/SignMandate'));
 const Repairs = lazy(() => import('./pages/Repairs'));
 const PublicRepair = lazy(() => import('./pages/PublicRepair'));
+const Sop = lazy(() => import('./pages/Sop'));
+const Leases = lazy(() => import('./pages/Leases'));
 
 const Loading = () => <div className="flex items-center justify-center py-24 text-gray-400 text-sm">載入中...</div>;
 const S = ({ children }: { children: React.ReactNode }) => <Suspense fallback={<Loading />}>{children}</Suspense>;
@@ -66,6 +68,8 @@ const PAGES: [string, React.ReactNode][] = [
   ['settings', <Settings />],
   ['accounts', <Accounts />],
   ['audit', <Audit />],
+  ['sop', <Sop />],
+  ['leases', <Leases />],
 ];
 
 export default function App() {

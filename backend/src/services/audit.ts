@@ -3,7 +3,7 @@ import { Prisma } from '@prisma/client';
 import { AuthRequest } from '../middleware/auth';
 import { prisma } from '../app';
 
-export type AuditEntity = 'listing' | 'client' | 'owner' | 'deal' | 'offer' | 'showing' | 'prospect' | 'document' | 'user' | 'store' | 'mandate' | 'repair';
+export type AuditEntity = 'listing' | 'client' | 'owner' | 'deal' | 'offer' | 'showing' | 'prospect' | 'document' | 'user' | 'store' | 'mandate' | 'repair' | 'lease';
 
 /** 欄位中文名稱（只記錄這裡列到的欄位，避免記到雜訊） */
 export const FIELD_ZH: Record<string, string> = {

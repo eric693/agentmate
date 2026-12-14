@@ -16,6 +16,8 @@ const domain_1 = require("../services/domain");
 const audit_1 = require("../services/audit");
 const smsService_1 = require("../services/smsService");
 const lineService_1 = require("../services/lineService");
+const sopDefs_1 = require("../services/sopDefs");
+const leaseController_1 = require("./leaseController");
 const dates_1 = require("../utils/dates");
 // ── 總覽 ─────────────────────────────────────────────────────
 /** 儀表板圖表資料 */
@@ -291,7 +293,7 @@ async function notifications(req, res) {
     const today = (0, dates_1.startOfTodayTaipei)();
     const in14 = new Date(today.getTime() + 15 * dates_1.DAY_MS);
     const since = new Date(today.getTime() - 14 * dates_1.DAY_MS);
-    const [expiring, fresh, clients] = await Promise.all([
+    const [expiring, fresh, clients, filings] = await Promise.all([
         app_1.prisma.listing.findMany({
             where: { storeId, status: { in: ['ACTIVE', 'NEGOTIATING'] }, mandateEnd: { gte: today, lt: in14 }, ...(admin ? {} : { agentId: me }) },
             select: { id: true, code: true, title: true, mandateEnd: true, mandateType: true, owner: { select: { name: true, phone: true } }, agent: { select: { name: true } } },
@@ -303,6 +305,11 @@ async function notifications(req, res) {
             include: { priceLogs: { where: { createdAt: { gte: since } }, orderBy: { createdAt: 'desc' }, take: 1 } },
         }),
         app_1.prisma.client.findMany({ where: { storeId, status: 'ACTIVE', agentId: me }, include: { showings: { select: { listingId: true } } } }),
+        // 簽約後 15／30 日內的法規申報
+        app_1.prisma.deal.findMany({
+            where: { storeId, stage: { not: 'CANCELLED' }, signedAt: { gte: new Date(today.getTime() - 50 * dates_1.DAY_MS) }, ...(admin ? {} : { splits: { some: { userId: me } } }) },
+            select: { id: true, dealType: true, signedAt: true, sop: true, listing: { select: { code: true, title: true } }, client: { select: { name: true } }, splits: { select: { user: { select: { name: true } } } } },
+        }),
     ]);
     const items = [];
     for (const l of expiring) {
@@ -314,6 +321,37 @@ async function notifications(req, res) {
             body: `${l.code} ${l.title}（${l.mandateType === 'EXCLUSIVE' ? '專任' : '一般'}）${l.owner ? `・屋主 ${l.owner.name} ${l.owner.phone}` : ''}${admin && l.agent ? `・${l.agent.name}` : ''}`,
             link: `/listings/${l.id}`, at: l.mandateEnd.toISOString(), level: left <= 3 ? 'danger' : left <= 7 ? 'warn' : 'info',
         });
+    }
+    for (const d of filings) {
+        const done = (d.sop ?? {}).c ?? {};
+        for (const i of (0, sopDefs_1.sopChecks)(sopDefs_1.DEAL_SOP, d.dealType)) {
+            if (!i.dueDays || done[i.key])
+                continue;
+            const due = new Date((0, dates_1.startOfTodayTaipei)(d.signedAt).getTime() + i.dueDays * dates_1.DAY_MS);
+            const left = Math.round((due.getTime() - today.getTime()) / dates_1.DAY_MS);
+            if (left > 7)
+                continue;
+            const bucket = left < 0 ? 'over' : left <= 3 ? 3 : 7;
+            items.push({
+                key: `filing:${d.id}:${i.key}:${bucket}`, type: 'filing',
+                title: left < 0 ? `${i.label}已逾期 ${-left} 天` : left === 0 ? `${i.label}今天到期` : `${i.label}剩 ${left} 天`,
+                body: `${d.listing.code} ${d.listing.title}${d.client ? `・${d.client.name}` : ''}・${(0, dates_1.taipeiYMD)(d.signedAt)} 簽約（${i.hint ?? ''}）${admin ? `・${d.splits.map((x) => x.user?.name).filter(Boolean).join('、')}` : ''}`,
+                link: `/deals?sop=${d.id}`, at: due.toISOString(), level: left <= 3 ? 'danger' : 'warn',
+            });
+        }
+    }
+    // 房客租約 30 天內到期（有租約管理權限的人）
+    if (admin || (req.permissions ?? []).includes('leases')) {
+        for (const l of await (0, leaseController_1.expiringLeases)(storeId)) {
+            const left = Math.round(((0, dates_1.startOfTodayTaipei)(l.endDate).getTime() - today.getTime()) / dates_1.DAY_MS);
+            const bucket = left < 0 ? 'over' : left <= 7 ? 7 : 30;
+            items.push({
+                key: `lease:${l.id}:${(0, dates_1.taipeiYMD)(l.endDate)}:${bucket}`, type: 'lease',
+                title: left < 0 ? `租約已到期 ${-left} 天` : left === 0 ? '租約今天到期' : `租約 ${left} 天後到期`,
+                body: `${l.site?.name ?? ''} ${l.room ?? ''}・${l.tenantName}${l.tenantPhone ? ` ${l.tenantPhone}` : ''}・到期 ${(0, dates_1.taipeiYMD)(l.endDate)}（續約或退租）`,
+                link: '/leases?tab=expiring', at: l.endDate.toISOString(), level: left <= 7 ? 'warn' : 'info',
+            });
+        }
     }
     const matches = [];
     for (const l of fresh) {

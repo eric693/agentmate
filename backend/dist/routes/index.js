@@ -13,6 +13,8 @@ const realPriceController_1 = require("../controllers/realPriceController");
 const prospectController_1 = require("../controllers/prospectController");
 const documentController_1 = require("../controllers/documentController");
 const auditController_1 = require("../controllers/auditController");
+const leaseController_1 = require("../controllers/leaseController");
+const sopController_1 = require("../controllers/sopController");
 const exportController_1 = require("../controllers/exportController");
 const repairController_1 = require("../controllers/repairController");
 const mandateController_1 = require("../controllers/mandateController");
@@ -119,6 +121,7 @@ router.put('/showings/:id', auth_1.requireAuth, pipelineController_1.updateShowi
 router.delete('/showings/:id', auth_1.requireAuth, pipelineController_1.deleteShowing);
 router.get('/showings/:id/notes', auth_1.requireAuth, peopleController_1.showingNotes);
 router.post('/showings/:id/notes', auth_1.requireAuth, peopleController_1.addShowingNote);
+router.put('/showings/:id/sop', auth_1.requireAuth, sopController_1.updateShowingSop);
 // ── 洽談紀錄（修改／刪除，三邊共用）──
 router.put('/notes/:nid', auth_1.requireAuth, peopleController_1.updateNote);
 router.delete('/notes/:nid', auth_1.requireAuth, peopleController_1.deleteNote);
@@ -130,6 +133,20 @@ router.get('/deals', auth_1.requireAuth, pipelineController_1.listDeals);
 router.get('/deals/export.xlsx', auth_1.requireAuth, exportController_1.exportDeals);
 router.post('/deals', auth_1.requireAuth, pipelineController_1.createDeal);
 router.put('/deals/:id', auth_1.requireAuth, pipelineController_1.updateDeal);
+router.put('/deals/:id/sop', auth_1.requireAuth, sopController_1.updateDealSop);
+// 租約管理
+router.get('/leases', auth_1.requireAuth, leaseController_1.listLeases);
+router.get('/leases/summary', auth_1.requireAuth, leaseController_1.leaseSummary);
+router.get('/leases/sites', auth_1.requireAuth, leaseController_1.listLeaseSites);
+router.put('/leases/sites/:id', auth_1.requireAuth, leaseController_1.updateLeaseSite);
+router.post('/leases', auth_1.requireAuth, leaseController_1.createLease);
+router.put('/leases/:id', auth_1.requireAuth, leaseController_1.updateLease);
+router.post('/leases/:id/renew', auth_1.requireAuth, leaseController_1.renewLease);
+router.delete('/leases/:id', auth_1.requireAuth, leaseController_1.deleteLease);
+router.put('/leases/:id/payments/:month', auth_1.requireAuth, leaseController_1.setPayment);
+// SOP（登入即可，不受模組權限限制）
+router.get('/sop/onboarding', auth_1.requireAuth, sopController_1.listOnboarding);
+router.put('/sop/onboarding/:userId', auth_1.requireAuth, sopController_1.updateOnboarding);
 router.delete('/deals/:id', auth_1.requireAuth, pipelineController_1.deleteDeal);
 // ── 維修管理 ──
 router.get('/repairs', auth_1.requireAuth, repairController_1.listRepairs);

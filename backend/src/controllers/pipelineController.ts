@@ -10,7 +10,7 @@ const str = (v: unknown) => (v === undefined ? undefined : String(v ?? '').trim(
 const dateOrNull = (v: unknown) => (v ? new Date(String(v)) : null);
 
 /** 看不到全店客戶的業務：只看自己負責、或自己客戶的資料 */
-function mineOnly(req: AuthRequest) {
+export function mineOnly(req: AuthRequest) {
   return !canSeeAllClients(req.role, req.permissions);
 }
 
@@ -300,7 +300,7 @@ function splitText(splits: { percent: unknown; role: string; user?: { name: stri
   return splits.map((s) => `${s.user?.name ?? '—'} ${s.role} ${Number(s.percent)}%`).join('、');
 }
 
-function scopeDeals(req: AuthRequest): Prisma.DealWhereInput {
+export function scopeDeals(req: AuthRequest): Prisma.DealWhereInput {
   return mineOnly(req)
     ? { storeId: req.userId!, OR: [{ splits: { some: { userId: req.authUserId! } } }, { client: { agentId: req.authUserId! } }] }
     : { storeId: req.userId! };

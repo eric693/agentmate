@@ -1,12 +1,12 @@
-// 右下角通知：配對建議、委託快到期。
+// 右下角通知：配對建議、委託快到期、簽約後 15／30 日申報期限、房客租約快到期。
 // 新通知會從右下角跳出（15 秒後自動收起），鈴鐺裡可以隨時再看全部。看過的記在這台裝置，不會重複跳出。
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Bell, Sparkles, FileWarning, X } from 'lucide-react';
+import { Bell, Sparkles, FileWarning, FileClock, ScrollText, X } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 
-type Item = { key: string; type: 'mandate' | 'match'; title: string; body: string; link: string; at: string; level: 'info' | 'warn' | 'danger' };
+type Item = { key: string; type: 'mandate' | 'match' | 'filing' | 'lease'; title: string; body: string; link: string; at: string; level: 'info' | 'warn' | 'danger' };
 
 const POLL_MS = 5 * 60 * 1000;
 const SHOW_MS = 15000;
@@ -123,7 +123,8 @@ export default function NotificationCenter() {
 }
 
 function Icon({ type }: { type: Item['type'] }) {
-  return type === 'match'
-    ? <Sparkles className="w-4 h-4 text-brand flex-shrink-0 mt-0.5" />
-    : <FileWarning className="w-4 h-4 text-orange-500 flex-shrink-0 mt-0.5" />;
+  if (type === 'match') return <Sparkles className="w-4 h-4 text-brand flex-shrink-0 mt-0.5" />;
+  if (type === 'lease') return <ScrollText className="w-4 h-4 text-amber-600 flex-shrink-0 mt-0.5" />;
+  if (type === 'filing') return <FileClock className="w-4 h-4 text-red-500 flex-shrink-0 mt-0.5" />;
+  return <FileWarning className="w-4 h-4 text-orange-500 flex-shrink-0 mt-0.5" />;
 }

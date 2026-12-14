@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Building2, Home, Handshake, BadgeDollarSign, Eye, Phone, AlarmClock, FileWarning } from 'lucide-react';
+import { Building2, Home, Handshake, BadgeDollarSign, Eye, Phone, AlarmClock, FileWarning, ClipboardCheck } from 'lucide-react';
 import api from '../api/client';
 import { Page } from '../components/Layout';
 import { Badge } from '../components/ui';
@@ -12,8 +12,10 @@ import { useAuth } from '../context/AuthContext';
 export default function Dashboard() {
   const { user } = useAuth();
   const [d, setD] = useState<any>(null);
+  const [onboard, setOnboard] = useState<any[]>([]);
   useEffect(() => {
     api.get('/dashboard').then((r) => setD(r.data)).catch(() => {});
+    api.get('/sop/onboarding').then((r) => setOnboard(r.data)).catch(() => {});
   }, []);
   if (!d) return <div className="p-10 text-center text-sm text-gray-400">載入中...</div>;
 
@@ -27,6 +29,7 @@ export default function Dashboard() {
 
   return (
     <Page title={`${hour < 12 ? '早安' : hour < 18 ? '午安' : '晚安'}，${user?.name}`} sub={new Date().toLocaleDateString('zh-TW', { year: 'numeric', month: 'long', day: 'numeric', weekday: 'long' })}>
+      <OnboardBanner rows={onboard} admin={user?.role !== 'STAFF'} />
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {kpis.map((k) => (
           <Link key={k.label} to={k.to} className="bg-white rounded-2xl border border-gray-100 p-4 hover:shadow-sm">
@@ -112,5 +115,19 @@ function Card({ title, icon: Icon, count, link, children }: { title: string; ico
       </div>
       {count === 0 ? <div className="text-xs text-gray-400 py-4 text-center">目前沒有</div> : <div className="divide-y divide-gray-50">{children}</div>}
     </div>
+  );
+}
+
+/** 新人報到還沒完成（建立 60 天內的帳號）→ 總覽上方提示 */
+function OnboardBanner({ rows, admin }: { rows: any[]; admin: boolean }) {
+  const recent = rows.filter((r) => r.active && r.progress.done < r.progress.total && Date.now() - new Date(r.createdAt).getTime() < 60 * 86400000);
+  if (!recent.length) return null;
+  const text = admin
+    ? `新人報到清單未完成：${recent.map((r) => `${r.name} ${r.progress.done}/${r.progress.total}`).join('、')}`
+    : `你的新人報到清單完成 ${recent[0].progress.done}/${recent[0].progress.total} 項，完成一項就勾一項`;
+  return (
+    <Link to="/sop" className="mb-3 flex items-center gap-2 bg-white border border-brand/20 rounded-xl px-3 py-2 text-sm text-brand hover:bg-brand/5">
+      <ClipboardCheck className="w-4 h-4 flex-shrink-0" /><span className="flex-1">{text}</span><span className="text-xs">前往 →</span>
+    </Link>
   );
 }

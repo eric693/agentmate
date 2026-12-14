@@ -25,6 +25,8 @@ import {
 } from '../controllers/prospectController';
 import { listDocuments, uploadDocument, updateDocument, downloadDocument, deleteDocument, photosZip } from '../controllers/documentController';
 import { listAudit } from '../controllers/auditController';
+import { listLeases, leaseSummary, createLease, updateLease, renewLease, deleteLease, setPayment, listLeaseSites, updateLeaseSite } from '../controllers/leaseController';
+import { updateShowingSop, updateDealSop, listOnboarding, updateOnboarding } from '../controllers/sopController';
 import { exportListings, exportClients, exportDeals, exportPerformance, exportRepairs } from '../controllers/exportController';
 import {
   listRepairs, getRepair, createRepair, updateRepair, deleteRepair, repairStats, repairOptions,
@@ -149,6 +151,7 @@ router.put('/showings/:id', requireAuth, updateShowing);
 router.delete('/showings/:id', requireAuth, deleteShowing);
 router.get('/showings/:id/notes', requireAuth, showingNotes);
 router.post('/showings/:id/notes', requireAuth, addShowingNote);
+router.put('/showings/:id/sop', requireAuth, updateShowingSop);
 
 // ── 洽談紀錄（修改／刪除，三邊共用）──
 router.put('/notes/:nid', requireAuth, updateNote);
@@ -161,6 +164,22 @@ router.get('/deals', requireAuth, listDeals);
 router.get('/deals/export.xlsx', requireAuth, exportDeals);
 router.post('/deals', requireAuth, createDeal);
 router.put('/deals/:id', requireAuth, updateDeal);
+router.put('/deals/:id/sop', requireAuth, updateDealSop);
+
+// 租約管理
+router.get('/leases', requireAuth, listLeases);
+router.get('/leases/summary', requireAuth, leaseSummary);
+router.get('/leases/sites', requireAuth, listLeaseSites);
+router.put('/leases/sites/:id', requireAuth, updateLeaseSite);
+router.post('/leases', requireAuth, createLease);
+router.put('/leases/:id', requireAuth, updateLease);
+router.post('/leases/:id/renew', requireAuth, renewLease);
+router.delete('/leases/:id', requireAuth, deleteLease);
+router.put('/leases/:id/payments/:month', requireAuth, setPayment);
+
+// SOP（登入即可，不受模組權限限制）
+router.get('/sop/onboarding', requireAuth, listOnboarding);
+router.put('/sop/onboarding/:userId', requireAuth, updateOnboarding);
 router.delete('/deals/:id', requireAuth, deleteDeal);
 
 // ── 維修管理 ──

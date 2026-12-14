@@ -2,7 +2,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { useState } from 'react';
 import {
   LayoutDashboard, Building2, UserRound, Users, CalendarDays, Handshake, BadgeDollarSign, BarChart3,
-  Settings, ShieldCheck, LogOut, KeyRound, Menu, X, Eye, Footprints, LineChart, History, HelpCircle, Wrench,
+  Settings, ShieldCheck, LogOut, KeyRound, Menu, X, Eye, Footprints, LineChart, History, HelpCircle, Wrench, ClipboardCheck, ScrollText,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import InstallPrompt from './InstallPrompt';
@@ -23,8 +23,10 @@ const NAV: Item[] = [
   { to: '/offers', label: '出價', icon: Handshake, module: 'offers' },
   { to: '/deals', label: '成交', icon: BadgeDollarSign, module: 'deals' },
   { to: '/realprice', label: '實價登錄', icon: LineChart, module: 'listings' },
+  { to: '/leases', label: '租約', icon: ScrollText, module: 'leases' },
   { to: '/repairs', label: '維修', icon: Wrench, module: 'repairs' },
   { to: '/reports', label: '業績報表', icon: BarChart3, module: 'reports' },
+  { to: '/sop', label: 'SOP 流程', icon: ClipboardCheck },
   { to: '/settings', label: '設定', icon: Settings, module: 'settings' },
   { to: '/accounts', label: '帳號權限', icon: ShieldCheck },
   { to: '/audit', label: '修改紀錄', icon: History, admin: true },

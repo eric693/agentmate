@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { Plus, Phone, KeyRound, Pencil, Trash2, MessagesSquare, Undo2 } from 'lucide-react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { Plus, Phone, KeyRound, Pencil, Trash2, MessagesSquare, Undo2, AlertTriangle } from 'lucide-react';
 import api from '../api/client';
 import { Page } from '../components/Layout';
 import { AgentFilter, Badge, Empty, ExportButton, SearchInput, Toast, useDebounced, useToast } from '../components/ui';
 import { exportXlsx } from '../lib/download';
 import { DealForm, OfferForm, ShowingFeedback, ShowingForm } from '../components/PipelineForms';
 import { ShowingNotesModal } from '../components/Notes';
+import { DealSopModal, ShowingSopModal, SopButton, filingAlerts } from '../components/SopChecklist';
+import { DEAL_SOP, SHOWING_SOP } from '../lib/sop';
 import { DEAL_STAGES, KEY_STATUS, OFFER_STATUS, SHOWING_STATUS, fmtDate, money, priceText } from '../lib/labels';
 import { isAdmin } from '../lib/permissions';
 import { useAuth } from '../context/AuthContext';
@@ -19,7 +21,7 @@ export function Showings() {
   const [status, setStatus] = useState('');
   const [q, setQ] = useState('');
   const dq = useDebounced(q);
-  const [modal, setModal] = useState<null | 'new' | { feedback: any } | { edit: any } | { notes: any }>(null);
+  const [modal, setModal] = useState<null | 'new' | { feedback: any } | { edit: any } | { notes: any } | { sop: any }>(null);
   const [toast, showToast] = useToast();
 
   function load() {
@@ -83,6 +85,7 @@ export function Showings() {
                     <Badge cls={SHOWING_STATUS[s.status].cls}>{SHOWING_STATUS[s.status].label}</Badge>
                     <button onClick={() => setModal({ feedback: s })} className="text-xs text-brand">{s.status === 'SCHEDULED' ? '填結果' : '改結果'}</button>
                     <button onClick={() => setModal({ notes: s })} className="text-xs text-gray-500 hover:text-brand flex items-center gap-0.5"><MessagesSquare className="w-3 h-3" />洽談{s._count?.followUps ? `（${s._count.followUps}）` : ''}</button>
+                    <SopButton defs={SHOWING_SOP} state={s.sop} onClick={() => setModal({ sop: s })} />
                     <div className="flex gap-1">
                       <button onClick={() => setModal({ edit: s })} title="修改時間／業務" className="p-1 text-gray-400 hover:text-brand"><Pencil className="w-3.5 h-3.5" /></button>
                       <button onClick={() => remove(s)} title="刪除" className="p-1 text-gray-400 hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button>
@@ -95,6 +98,7 @@ export function Showings() {
         </div>
       )}
       {modal === 'new' && <ShowingForm onClose={() => setModal(null)} onSaved={(r) => { setModal(null); load(); if (r?.sms) showToast(r.sms.ok ? '已預約，確認簡訊已傳給客戶' : `已預約（簡訊沒送出：${r.sms.error}）`); }} />}
+      {modal && typeof modal === 'object' && 'sop' in modal && <ShowingSopModal showing={modal.sop} onClose={() => { setModal(null); load(); }} />}
       {modal && typeof modal === 'object' && 'notes' in modal && <ShowingNotesModal showing={modal.notes} onClose={() => { setModal(null); load(); }} />}
       <Toast msg={toast} />
       {modal && typeof modal === 'object' && 'feedback' in modal && <ShowingFeedback showing={modal.feedback} onClose={() => setModal(null)} onSaved={() => { setModal(null); load(); }} />}
@@ -213,6 +217,8 @@ export function Deals() {
   const [list, setList] = useState<any[]>([]);
   const [showAdd, setShowAdd] = useState(false);
   const [edit, setEdit] = useState<any>(null);
+  const [params, setParams] = useSearchParams();
+  const [sop, setSop] = useState<any>(null);
   const [stageF, setStageF] = useState('');
   const [dealType, setDealType] = useState('');
   const [agent, setAgent] = useState('');
@@ -238,6 +244,16 @@ export function Deals() {
     api.get(`/deals?${dealParams()}`).then((r) => setList(r.data)).catch(() => {});
   }
   useEffect(load, [stageF, dealType, agent, year, dq]);
+  // 從通知點進來（/deals?sop=id）直接打開那筆的 SOP
+  const sopId = params.get('sop');
+  useEffect(() => {
+    if (!sopId) return;
+    api.get('/deals').then((r) => {
+      const d = r.data.find((x: any) => x.id === sopId);
+      if (d) setSop(d);
+      setParams((p) => { p.delete('sop'); return p; }, { replace: true });
+    }).catch(() => {});
+  }, [sopId]);
 
   async function stage(d: any, s: string) {
     const label = (k: string) => DEAL_STAGES.find((x) => x.key === k)?.label ?? k;
@@ -308,7 +324,13 @@ export function Deals() {
                     <button onClick={() => stage(d, 'CANCELLED')} className="text-xs px-2 text-gray-400 hover:text-red-500">解約</button>
                   </div>
                 )}
-                <div className="flex justify-end gap-3 mt-2 text-xs">
+                {filingAlerts(d).map((a) => (
+                  <button key={a.label} onClick={() => setSop(d)} className={`mt-2 w-full text-left text-xs rounded-lg px-2 py-1 flex items-center gap-1 ${a.left <= 3 ? 'bg-red-50 text-red-600' : 'bg-amber-50 text-amber-700'}`}>
+                    <AlertTriangle className="w-3 h-3" />{a.label}：{a.left < 0 ? `已逾期 ${-a.left} 天` : a.left === 0 ? '今天到期' : `剩 ${a.left} 天`}（完成後到 SOP 打勾）
+                  </button>
+                ))}
+                <div className="flex justify-end items-center gap-3 mt-2 text-xs">
+                  {!cancelled && <SopButton defs={DEAL_SOP} state={d.sop} dealType={d.dealType} onClick={() => setSop(d)} />}
                   <button onClick={() => setEdit(d)} className="text-gray-500 hover:text-brand flex items-center gap-1"><Pencil className="w-3 h-3" />修改</button>
                   {isAdmin(user) && <button onClick={() => remove(d)} className="text-gray-400 hover:text-red-500 flex items-center gap-1"><Trash2 className="w-3 h-3" />刪除</button>}
                 </div>
@@ -317,6 +339,7 @@ export function Deals() {
           })}
         </div>
       )}
+      {sop && <DealSopModal deal={sop} onClose={() => { setSop(null); load(); }} />}
       {edit && <DealForm deal={edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); showToast('已更新成交資料'); }} />}
       {showAdd && <DealForm onClose={() => setShowAdd(false)} onSaved={(w) => { setShowAdd(false); load(); if (w) alert(w); else showToast('已登錄成交 🎉'); }} />}
       <Toast msg={toast} />

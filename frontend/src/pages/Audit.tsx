@@ -8,7 +8,7 @@ import { fmtDate } from '../lib/labels';
 
 export const ENTITY_ZH: Record<string, string> = {
   listing: '物件', owner: '屋主', client: '客戶', showing: '帶看', offer: '出價', deal: '成交',
-  user: '帳號', prospect: '開發', document: '文件', store: '店家設定', mandate: '委託書簽署',
+  user: '帳號', prospect: '開發', document: '文件', store: '店家設定', mandate: '委託書簽署', repair: '維修', lease: '租約',
 };
 const ACTION: Record<string, { label: string; cls: string }> = {
   create: { label: '新增', cls: 'bg-green-50 text-green-700' },

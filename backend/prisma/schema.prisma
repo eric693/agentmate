@@ -35,6 +35,7 @@ model User {
   lineAutoReply     String? // LINE 官方帳號：客人傳訊息時的自動回覆（空 = 系統預設）
   smsShowingConfirm Boolean   @default(false) // 預約帶看後自動發簡訊給客戶
   smsShowingRemind  Boolean   @default(false) // 帶看前一天自動發簡訊提醒客戶
+  onboarding        Json? // 新進員工報到 SOP 勾選進度 { c: {key:{at,by}}, t: {key:text} }
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -324,6 +325,7 @@ model Showing {
   interest    Int? // 1-5 客戶喜好度
   feedback    String? // 看後回饋
   remindedAt  DateTime? // 已發送帶看提醒
+  sop         Json? // 帶看 SOP 檢核
   createdAt   DateTime      @default(now())
 
   listing   Listing    @relation(fields: [listingId], references: [id], onDelete: Cascade)
@@ -393,6 +395,7 @@ model Deal {
   sellerFee  Int       @default(0) // 賣方（出租方）服務費（元）
   buyerFee   Int       @default(0) // 買方（承租方）服務費（元）
   note       String?
+  sop        Json? // 簽約點交 SOP 檢核
   createdAt  DateTime  @default(now())
 
   listing Listing     @relation(fields: [listingId], references: [id], onDelete: Restrict)
@@ -572,16 +575,21 @@ enum RepairKind {
 }
 
 model RepairSite {
-  id        String     @id @default(cuid())
-  storeId   String
-  kind      RepairKind @default(LONG)
-  name      String // 物件簡稱
-  address   String?
-  rooms     String[]   @default([])
-  note      String?
-  createdAt DateTime   @default(now())
+  id          String     @id @default(cuid())
+  storeId     String
+  kind        RepairKind @default(LONG)
+  name        String // 物件簡稱
+  address     String?
+  rooms       String[]   @default([])
+  note        String?
+  landlord    String? // 房東（公司／外部房東／人名）
+  manageType  String? // 包租／代管／Airbnb
+  accessNote  String? // 大門、鎖盒、電子鎖等進出方式（內部）
+  utilityNote String? // 電號、水號、瓦斯、網路／Wi-Fi
+  createdAt   DateTime   @default(now())
 
-  cases RepairCase[]
+  cases  RepairCase[]
+  leases Lease[]
 
   @@unique([storeId, kind, name])
 }
@@ -660,4 +668,51 @@ model SmsLog {
   createdAt DateTime @default(now())
 
   @@index([storeId, createdAt])
+}
+
+// ══ 租約管理（長租：包租／代管的房客合約與每月收租） ═══════════════
+model Lease {
+  id          String    @id @default(cuid())
+  storeId     String
+  siteId      String?
+  room        String? // 房號
+  kind        String    @default("代管") // 包租／代管／其他
+  category    String? // 原始類別文字（公司代管（蔡哲偉）…）
+  landlord    String? // 此房間的房東／業主
+  tenantName  String
+  tenantPhone String?
+  rent        Int? // 實收月租金（元）
+  deposit     Int? // 押金（元）
+  subsidy     String? // 租補（Y／N／說明）
+  account     String? // 匯款帳戶
+  payDay      Int? // 每月幾號繳
+  payCycle    String    @default("MONTHLY") // MONTHLY／QUARTERLY／YEARLY
+  startDate   DateTime?
+  endDate     DateTime?
+  status      String    @default("ACTIVE") // ACTIVE 租約中／ENDED 已結束
+  last5       String? // 匯款後五碼
+  note        String?
+  source      String? // 手動／試算表匯入
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  site     RepairSite?   @relation(fields: [siteId], references: [id], onDelete: SetNull)
+  payments RentPayment[]
+
+  @@index([storeId, status])
+  @@index([storeId, endDate])
+}
+
+model RentPayment {
+  id        String    @id @default(cuid())
+  leaseId   String
+  month     String // YYYY-MM
+  status    String // PAID 已收／PREPAID 年繳・季繳已預收／SKIP 不收（空房、退租）／NOTE 其他
+  paidAt    DateTime?
+  note      String?
+  createdAt DateTime  @default(now())
+
+  lease Lease @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+
+  @@unique([leaseId, month])
 }
