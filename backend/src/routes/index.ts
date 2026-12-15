@@ -25,6 +25,7 @@ import {
 } from '../controllers/prospectController';
 import { listDocuments, uploadDocument, updateDocument, downloadDocument, deleteDocument, photosZip } from '../controllers/documentController';
 import { listAudit } from '../controllers/auditController';
+import { import591 } from '../controllers/importController';
 import { listLeases, leaseSummary, createLease, updateLease, renewLease, deleteLease, setPayment, listLeaseSites, updateLeaseSite } from '../controllers/leaseController';
 import { updateShowingSop, updateDealSop, listOnboarding, updateOnboarding } from '../controllers/sopController';
 import { exportListings, exportClients, exportDeals, exportPerformance, exportRepairs } from '../controllers/exportController';
@@ -113,6 +114,9 @@ router.get('/realprice/status', requireAuth, realPriceStatus);
 router.post('/realprice/import', requireAuth, realPriceImport);
 router.get('/realprice/districts', requireAuth, realPriceDistricts);
 router.get('/realprice/search', requireAuth, realPriceSearch);
+
+// ── 從 591 網址帶入（開發、物件表單用）──
+router.post('/import/591', requireAuth, import591);
 
 // ── 開發紀錄 ──
 router.get('/prospects', requireAuth, listProspects);

@@ -149,7 +149,7 @@ export default function ListingDetail() {
               <span className="text-xs text-gray-400 ml-auto">{l.code}</span>
             </div>
             <div className="flex items-center gap-2"><h1 className="text-lg font-bold text-gray-800">{l.title}</h1><HelpButton /></div>
-            <div className="text-xs text-gray-500">{l.address}</div>
+            <div className="text-xs text-gray-500">{l.address}{l.sourceUrl && <a href={l.sourceUrl} target="_blank" rel="noreferrer" className="text-brand ml-2">來源網頁 ↗</a>}</div>
             <div className="text-2xl font-bold text-brand mt-2">{priceText(l.dealType, l.price)}</div>
             {l.floorPrice && <div className="text-xs text-gray-400">底價 {priceText(l.dealType, l.floorPrice)}（內部）</div>}
             <div className="flex flex-wrap gap-1 mt-2">{l.features.map((x: string) => <Badge key={x} cls="bg-warm text-gray-600">{x}</Badge>)}</div>

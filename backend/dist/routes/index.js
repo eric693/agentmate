@@ -13,6 +13,7 @@ const realPriceController_1 = require("../controllers/realPriceController");
 const prospectController_1 = require("../controllers/prospectController");
 const documentController_1 = require("../controllers/documentController");
 const auditController_1 = require("../controllers/auditController");
+const importController_1 = require("../controllers/importController");
 const leaseController_1 = require("../controllers/leaseController");
 const sopController_1 = require("../controllers/sopController");
 const exportController_1 = require("../controllers/exportController");
@@ -87,6 +88,8 @@ router.get('/realprice/status', auth_1.requireAuth, realPriceController_1.realPr
 router.post('/realprice/import', auth_1.requireAuth, realPriceController_1.realPriceImport);
 router.get('/realprice/districts', auth_1.requireAuth, realPriceController_1.realPriceDistricts);
 router.get('/realprice/search', auth_1.requireAuth, realPriceController_1.realPriceSearch);
+// ── 從 591 網址帶入（開發、物件表單用）──
+router.post('/import/591', auth_1.requireAuth, importController_1.import591);
 // ── 開發紀錄 ──
 router.get('/prospects', auth_1.requireAuth, prospectController_1.listProspects);
 router.post('/prospects', auth_1.requireAuth, prospectController_1.createProspect);

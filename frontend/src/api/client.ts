@@ -20,7 +20,8 @@ api.interceptors.response.use(
     }
     // 新增／修改／刪除失敗時一律跳出提示，避免畫面沒反應（表單可再自行顯示細節）
     const method = (err.config?.method ?? 'get').toLowerCase();
-    if (err.response?.status !== 401 && method !== 'get' && !err.config?.url?.includes('/auth/login')) {
+    // silent：表單自己顯示錯誤（例：591 讀取失敗），不另外跳提示
+    if (err.response?.status !== 401 && method !== 'get' && !err.config?.url?.includes('/auth/login') && !(err.config as any)?.silent) {
       showErrorToast(err.response?.data?.error ?? (err.response ? '儲存失敗，請稍後再試' : '連線失敗，請檢查網路'));
     }
     return Promise.reject(err);

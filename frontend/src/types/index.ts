@@ -59,6 +59,7 @@ export interface Listing {
   features: string[];
   description?: string | null;
   photos: string[];
+  sourceUrl?: string | null;
   mandateType?: 'EXCLUSIVE' | 'GENERAL' | null;
   mandateStart?: string | null;
   mandateEnd?: string | null;

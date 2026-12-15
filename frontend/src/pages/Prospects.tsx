@@ -1,7 +1,7 @@
 // 開發紀錄：還沒簽委託的潛在屋主／物件（踩線、電話開發、轉介…），簽約後一鍵轉成物件
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { Plus, Phone, Pencil, Trash2, MessageSquarePlus, ArrowRightCircle, MapPin } from 'lucide-react';
+import { Plus, Phone, Pencil, Trash2, MessageSquarePlus, ArrowRightCircle, MapPin, ExternalLink } from 'lucide-react';
 import api from '../api/client';
 import { Page } from '../components/Layout';
 import { AgentFilter, AgentSelect, Badge, Empty, Field, Modal, SearchInput, Toast, useDebounced, useToast } from '../components/ui';
@@ -9,6 +9,7 @@ import { CITIES, PROPERTY_TYPES, daysUntil, fmtDate, priceText, toDateInput } fr
 import { useAuth } from '../context/AuthContext';
 import { isAdmin } from '../lib/permissions';
 import { parseTwAddress } from '../lib/twAddress';
+import Import591, { Import591Data, cityOf, specText } from '../components/Import591';
 
 export const PROSPECT_STATUS: Record<string, { label: string; cls: string }> = {
   NEW: { label: '新名單', cls: 'bg-gray-100 text-gray-600' },
@@ -124,8 +125,23 @@ function ProspectForm({ p, onClose, onSaved }: { p: any | null; onClose: () => v
     city: p?.city ?? '台北市', district: p?.district ?? '', address: p?.address ?? '', community: p?.community ?? '',
     expectedPrice: p?.expectedPrice != null ? String(Number(p.expectedPrice)) : '', source: p?.source ?? '踩線',
     status: p?.status ?? 'NEW', nextAt: p?.nextAt ? toDateInput(new Date(p.nextAt)) : toDateInput(new Date(Date.now() + 2 * 86400000)),
-    note: p?.note ?? '', agentId: p?.agent?.id ?? user?.id ?? '',
+    note: p?.note ?? '', agentId: p?.agent?.id ?? user?.id ?? '', sourceUrl: p?.sourceUrl ?? '',
   });
+  const [sourceData, setSourceData] = useState<Import591Data | undefined>(undefined);
+  /** 從 591 帶入：屋主（刊登者）、電話、地址、期望價，物件規格寫進備註；簽約轉物件時規格與照片會一起帶過去 */
+  function apply591(d: Import591Data) {
+    setSourceData(d);
+    setDup(false);
+    setF((x) => ({
+      ...x,
+      ownerName: d.ownerName ?? x.ownerName, phone: d.phone ?? x.phone, dealType: d.dealType,
+      propertyType: d.propertyType ?? x.propertyType, city: cityOf(d.city) ?? x.city, district: d.district ?? x.district,
+      address: d.address ?? x.address, community: d.community ?? x.community,
+      expectedPrice: d.price != null ? String(d.price) : x.expectedPrice,
+      source: d.posterRole === '仲介' ? '其他' : '網路（591 屋主自售）', sourceUrl: d.sourceUrl,
+      note: [x.note, `591：${d.title ?? ''}`, specText(d), d.posterRole && d.posterRole !== '屋主' ? `刊登者：${d.posterRole}` : ''].filter(Boolean).join('\n'),
+    }));
+  }
   const [err, setErr] = useState('');
   const [dup, setDup] = useState(false);
   const set = (k: string, v: string) => { setF({ ...f, [k]: v }); if (k === 'phone') setDup(false); };
@@ -138,7 +154,7 @@ function ProspectForm({ p, onClose, onSaved }: { p: any | null; onClose: () => v
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setErr('');
-    const body = { ...f, propertyType: f.propertyType || null, expectedPrice: f.expectedPrice || null, nextAt: f.nextAt ? new Date(`${f.nextAt}T09:00:00`).toISOString() : null, allowDuplicate: dup };
+    const body = { ...f, sourceData, propertyType: f.propertyType || null, expectedPrice: f.expectedPrice || null, nextAt: f.nextAt ? new Date(`${f.nextAt}T09:00:00`).toISOString() : null, allowDuplicate: dup };
     try {
       p ? await api.put(`/prospects/${p.id}`, body) : await api.post('/prospects', body);
       onSaved();
@@ -150,6 +166,7 @@ function ProspectForm({ p, onClose, onSaved }: { p: any | null; onClose: () => v
   return (
     <Modal title={p ? '修改開發紀錄' : '新增開發'} onClose={onClose}>
       <form onSubmit={save} className="space-y-3">
+        {!p && <Import591 onLoaded={apply591} hint="看到 591 屋主自售／自租的物件：貼網址，自動填入屋主稱呼、電話、地址、期望價與物件規格（讀不到的請手動補）。" />}
         <div className="grid grid-cols-2 gap-3">
           <Field label="屋主稱呼"><input className="input" value={f.ownerName} onChange={(e) => set('ownerName', e.target.value)} placeholder="王先生" required /></Field>
           <Field label="電話"><input className="input" value={f.phone} onChange={(e) => set('phone', e.target.value)} /></Field>
@@ -222,6 +239,7 @@ function ProspectDetail({ id, onClose, onEdit }: { id: string; onClose: () => vo
           <div className="text-gray-600">{[p.city, p.district, p.address].filter(Boolean).join('')}{p.community ? `（${p.community}）` : ''}</div>
           {p.expectedPrice && <div className="text-gray-600">屋主期望 {priceText(p.dealType, p.expectedPrice)}</div>}
           {p.note && <div className="text-gray-500 text-xs whitespace-pre-wrap">{p.note}</div>}
+          {p.sourceUrl && <a href={p.sourceUrl} target="_blank" rel="noreferrer" className="text-brand text-xs inline-flex items-center gap-0.5">看來源網頁（591）<ExternalLink className="w-3 h-3" /></a>}
         </div>
         {p.listing ? (
           <Link to={`/listings/${p.listing.id}`} className="block text-sm bg-green-50 text-green-700 rounded-xl px-3 py-2">已轉成物件 {p.listing.code} {p.listing.title} →</Link>

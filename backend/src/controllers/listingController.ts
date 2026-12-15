@@ -17,6 +17,8 @@ const str = (v: unknown) => (v === undefined ? undefined : String(v ?? '').trim(
 const dec = (v: unknown) => (v === undefined ? undefined : v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 const int = (v: unknown) => (v === undefined ? undefined : v === null || v === '' ? null : Number.isFinite(Number(v)) ? Math.round(Number(v)) : null);
 const date = (v: unknown) => (v === undefined ? undefined : v ? new Date(String(v)) : null);
+/** 來源網址：只收 http(s)，避免存進 javascript: 之類的連結 */
+const url = (v: unknown) => (v === undefined ? undefined : /^https?:\/\/\S+$/i.test(String(v ?? '').trim()) ? String(v).trim().slice(0, 500) : null);
 const oneOf = <T extends string>(v: unknown, list: string[]) => (v === undefined ? undefined : list.includes(String(v)) ? (String(v) as T) : undefined);
 
 /** 把表單資料轉成 Prisma 欄位（undefined = 不更新） */
@@ -55,6 +57,7 @@ function fields(b: any) {
     keyStatus: oneOf<any>(b.keyStatus, KEY_STATUSES),
     keyNote: str(b.keyNote),
     published: typeof b.published === 'boolean' ? b.published : undefined,
+    sourceUrl: url(b.sourceUrl),
   };
 }
 

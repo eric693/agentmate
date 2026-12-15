@@ -8,12 +8,29 @@ import { findSamePhone, nextListingCode } from '../services/domain';
 import { parseTwAddress } from '../services/twAddress';
 import { audit, diff } from '../services/audit';
 import { startOfTodayTaipei, DAY_MS } from '../utils/dates';
+import { download591Photos } from '../services/import591';
 
 const STATUSES = ['NEW', 'CONTACTING', 'VISITED', 'SIGNED', 'LOST'];
 const PROPERTY_TYPES = ['APARTMENT', 'MANSION', 'BUILDING', 'TOWNHOUSE', 'SUITE', 'STORE', 'OFFICE', 'FACTORY', 'LAND', 'PARKING'];
 const str = (v: unknown) => (v === undefined ? undefined : String(v ?? '').trim() || null);
 const dec = (v: unknown) => (v === undefined ? undefined : v === null || v === '' ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 const dt = (v: unknown) => (v === undefined ? undefined : v ? new Date(String(v)) : null);
+const url = (v: unknown) => (v === undefined ? undefined : /^https?:\/\/\S+$/i.test(String(v ?? '').trim()) ? String(v).trim().slice(0, 500) : null);
+
+/** 匯入時讀到的 591 資料（只留轉物件會用到的欄位） */
+const SOURCE_KEYS = ['title', 'propertyType', 'price', 'buildingPing', 'mainPing', 'rooms', 'livingRooms', 'bathrooms', 'floor', 'totalFloors',
+  'builtYear', 'managementFee', 'parking', 'features', 'description', 'photos', 'posterRole'] as const;
+function sourceData(v: unknown) {
+  if (v === undefined) return undefined;
+  if (!v || typeof v !== 'object') return Prisma.DbNull;
+  const src = v as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const k of SOURCE_KEYS) if (src[k] !== undefined && src[k] !== null) out[k] = src[k];
+  if (Array.isArray(out.photos)) out.photos = out.photos.map(String).filter((u) => /^https:\/\/img\d*\.591\.com\.tw\//.test(u)).slice(0, 30);
+  if (Array.isArray(out.features)) out.features = out.features.map(String).slice(0, 20);
+  if (typeof out.description === 'string') out.description = out.description.slice(0, 3000);
+  return JSON.stringify(out).length > 20000 ? Prisma.DbNull : (out as Prisma.InputJsonObject);
+}
 
 /** 業務只看自己的開發名單（有「可看全店客戶」權限或店長看全部） */
 function scope(req: AuthRequest): Prisma.ProspectWhereInput {
@@ -60,6 +77,8 @@ function fields(b: any) {
     status: STATUSES.includes(b.status) ? b.status : undefined,
     nextAt: dt(b.nextAt),
     note: str(b.note),
+    sourceUrl: url(b.sourceUrl),
+    sourceData: sourceData(b.sourceData),
   };
 }
 
@@ -229,6 +248,10 @@ export async function convertProspect(req: AuthRequest, res: Response) {
     res.status(400).json({ error: '轉成物件前，請先補上縣市、行政區與地址' });
     return;
   }
+  // 從 591 匯入的開發：帶入規格、介紹、照片（照片下載失敗不影響轉物件）
+  const s = (p.sourceData ?? {}) as Record<string, any>;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+  const photos = Array.isArray(s.photos) && s.photos.length ? await download591Photos(s.photos).catch(() => []) : [];
   const owner = (p.phone && (await prisma.owner.findFirst({ where: { storeId: req.userId!, phone: p.phone } })))
     || (await prisma.owner.create({ data: { storeId: req.userId!, name: p.ownerName, phone: p.phone ?? '', address: p.address, note: '由開發紀錄轉入' } }));
   for (let i = 0; i < 3; i++) {
@@ -238,11 +261,16 @@ export async function convertProspect(req: AuthRequest, res: Response) {
           data: {
             storeId: req.userId!, code: await nextListingCode(req.userId!, p.dealType), dealType: p.dealType,
             propertyType: p.propertyType ?? 'BUILDING', status: 'DEVELOPING',
-            title: p.community || `${p.district}${p.address!.replace(/\s/g, '').replace(/^.{2,3}[市縣]/, '').replace(/^.{1,4}?[區鄉鎮市]/, '').replace(/\d.*$/, '')}`,
+            title: (typeof s.title === 'string' && s.title.slice(0, 40)) || p.community || `${p.district}${p.address!.replace(/\s/g, '').replace(/^.{2,3}[市縣]/, '').replace(/^.{1,4}?[區鄉鎮市]/, '').replace(/\d.*$/, '')}`,
             city: p.city!, district: p.district!, address: p.address!, community: p.community,
             price: p.expectedPrice, ownerId: owner.id, agentId: p.agentId ?? req.authUserId!,
             publicToken: crypto.randomBytes(12).toString('base64url'), published: false,
-            description: p.note,
+            description: (typeof s.description === 'string' && s.description) || p.note,
+            sourceUrl: p.sourceUrl, photos,
+            buildingPing: n(s.buildingPing), mainPing: n(s.mainPing), rooms: n(s.rooms), livingRooms: n(s.livingRooms), bathrooms: n(s.bathrooms),
+            floor: typeof s.floor === 'string' ? s.floor : null, totalFloors: n(s.totalFloors), builtYear: n(s.builtYear),
+            managementFee: n(s.managementFee), parking: typeof s.parking === 'string' ? s.parking : null,
+            features: Array.isArray(s.features) ? s.features.map(String) : [],
           },
         });
         await tx.prospect.update({ where: { id: p.id }, data: { status: 'SIGNED', listingId: l.id } });

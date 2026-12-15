@@ -161,6 +161,7 @@ model Listing {
   features     String[] @default([]) // 特色標籤（近捷運、有陽台…）
   description  String?
   photos       String[] @default([])
+  sourceUrl    String? // 來源網址（例：從 591 匯入）
 
   mandateType   MandateType?
   mandateStart  DateTime?
@@ -473,6 +474,8 @@ model Prospect {
   lastContactAt DateTime?
   note          String?
   listingId     String? // 簽委託後轉成的物件
+  sourceUrl     String? // 來源網址（例：591 物件頁）
+  sourceData    Json? // 匯入時讀到的物件資料（轉物件時帶入規格、照片）
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
 

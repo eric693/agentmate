@@ -6,6 +6,7 @@ import { CITIES, KEY_STATUS, LISTING_FEATURES, LISTING_STATUS, PROPERTY_TYPES, t
 import { shrinkImage } from '../lib/image';
 import { parseTwAddress } from '../lib/twAddress';
 import { AgentSelect, Chips, Field, Modal } from './ui';
+import Import591, { Import591Data, cityOf } from './Import591';
 import { useAuth } from '../context/AuthContext';
 
 type Form = Record<string, any>;
@@ -25,7 +26,7 @@ function initial(l?: Listing | null, userId?: string): Form {
     mandateEnd: toDateInput(l?.mandateEnd ?? (l ? null : new Date(Date.now() + 90 * 86400000))),
     sellerFeeRate: l?.sellerFeeRate ?? (l ? '' : 4), buyerFeeRate: l?.buyerFeeRate ?? (l ? '' : 2),
     keyStatus: l?.keyStatus ?? 'NONE', keyNote: l?.keyNote ?? '', published: l?.published ?? true,
-    ownerId: l?.ownerId ?? '', agentId: l?.agentId ?? userId ?? '',
+    ownerId: l?.ownerId ?? '', agentId: l?.agentId ?? userId ?? '', sourceUrl: l?.sourceUrl ?? '',
   };
 }
 
@@ -99,6 +100,34 @@ export default function ListingForm({ listing, onClose, onSaved }: { listing?: L
     }
   }
 
+  /** 從 591 帶入：有讀到的欄位才覆蓋；新物件預設「開發中」（還沒簽委託） */
+  function apply591(d: Import591Data) {
+    const sale = d.dealType === 'SALE';
+    setF((p) => {
+      const v = (k: string, x: unknown) => (x === null || x === undefined || x === '' ? p[k] : x);
+      const addr = d.address ?? '';
+      return {
+        ...p,
+        dealType: d.dealType, sellerFeeRate: sale ? 4 : 50, buyerFeeRate: sale ? 2 : 50,
+        status: 'DEVELOPING', mandateEnd: '',
+        propertyType: v('propertyType', d.propertyType),
+        title: v('title', d.title?.slice(0, 40)),
+        city: v('city', cityOf(d.city)), district: v('district', d.district),
+        address: v('address', addr), addressPublic: v('addressPublic', addr.replace(/^.{2}[市縣]/, '').replace(/\d+號.*$/, '')),
+        community: v('community', d.community), price: v('price', d.price), managementFee: v('managementFee', d.managementFee),
+        builtYear: v('builtYear', d.builtYear), buildingPing: v('buildingPing', d.buildingPing), mainPing: v('mainPing', d.mainPing),
+        rooms: v('rooms', d.rooms), livingRooms: v('livingRooms', d.livingRooms), bathrooms: v('bathrooms', d.bathrooms),
+        floor: v('floor', d.floor), totalFloors: v('totalFloors', d.totalFloors), parking: v('parking', d.parking),
+        features: [...new Set([...p.features, ...d.features])],
+        description: v('description', d.description),
+        photos: [...p.photos, ...(d.localPhotos ?? [])].slice(0, 30),
+        sourceUrl: d.sourceUrl,
+      };
+    });
+    // 屋主自己刊登的才帶入屋主姓名電話（仲介刊登的聯絡人不是屋主）
+    if (d.posterRole !== '仲介' && (d.ownerName || d.phone)) setNewOwner({ name: d.ownerName ?? '', phone: d.phone ?? '' });
+  }
+
   /** 地址打完 → 自動帶入縣市、行政區（行政區已經有填就不動） */
   function fillRegion() {
     const r = parseTwAddress(f.address);
@@ -117,6 +146,7 @@ export default function ListingForm({ listing, onClose, onSaved }: { listing?: L
   return (
     <Modal title={listing ? `編輯物件 ${listing.code}` : '新增物件'} onClose={onClose} wide>
       <form onSubmit={save} className="space-y-5">
+        {!listing && <Import591 withPhotos onLoaded={apply591} hint="看到 591 上的屋主物件：貼網址，自動填入標題、價格、坪數、格局、樓層、地址與照片；屋主姓名電話讀得到也會帶入。" />}
         <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <Field label="租售">
             <select className="input" value={f.dealType} onChange={(e) => switchDeal(e.target.value)} disabled={!!listing}>
@@ -144,6 +174,7 @@ export default function ListingForm({ listing, onClose, onSaved }: { listing?: L
           <div className="col-span-2">{text('community', '社區名稱')}</div>
           <div className="col-span-2">{text('address', '完整地址 *（不公開，會自動帶入縣市、行政區）', { onBlur: () => fillRegion() })}</div>
           <div className="col-span-2">{text('addressPublic', '對外顯示地址', { placeholder: '例：中山區南京東路二段' })}</div>
+          <div className="col-span-2 sm:col-span-4">{text('sourceUrl', '來源網址（591 等，不公開）', { placeholder: 'https://rent.591.com.tw/…' })}</div>
         </section>
 
         <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
