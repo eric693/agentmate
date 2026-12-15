@@ -16,7 +16,7 @@ export default function Settings() {
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState('');
   const [oa, setOa] = useState({ lineAutoReply: '', lineEnabled: false, webhookUrl: '' });
-  const [sms, setSms] = useState({ smsEnabled: false, smsShowingConfirm: false, smsShowingRemind: false });
+  const [sms, setSms] = useState({ smsEnabled: false, smsShowingConfirm: false, smsShowingRemind: false, smsRentRemind: false });
   const [smsLogs, setSmsLogs] = useState<any[] | null>(null);
 
   useEffect(() => {
@@ -24,7 +24,7 @@ export default function Settings() {
       setStoreName(r.data?.storeName ?? '');
       setWm({ watermark: r.data?.watermark ?? true, watermarkText: r.data?.watermarkText ?? '' });
       setOa({ lineAutoReply: r.data?.lineAutoReply ?? '', lineEnabled: !!r.data?.lineEnabled, webhookUrl: r.data?.webhookUrl ?? '' });
-      setSms({ smsEnabled: !!r.data?.smsEnabled, smsShowingConfirm: !!r.data?.smsShowingConfirm, smsShowingRemind: !!r.data?.smsShowingRemind });
+      setSms({ smsEnabled: !!r.data?.smsEnabled, smsShowingConfirm: !!r.data?.smsShowingConfirm, smsShowingRemind: !!r.data?.smsShowingRemind, smsRentRemind: !!r.data?.smsRentRemind });
     }).catch(() => {});
     api.get('/line/binding').then((r) => setLine(r.data)).catch(() => {});
   }, []);
@@ -44,7 +44,7 @@ export default function Settings() {
   }
   async function saveSms(next: typeof sms) {
     setSms(next);
-    await api.put('/settings/store', { smsShowingConfirm: next.smsShowingConfirm, smsShowingRemind: next.smsShowingRemind });
+    await api.put('/settings/store', { smsShowingConfirm: next.smsShowingConfirm, smsShowingRemind: next.smsShowingRemind, smsRentRemind: next.smsRentRemind });
     flash('已儲存簡訊設定');
   }
   async function savePhone() {
@@ -111,6 +111,10 @@ export default function Settings() {
             <label className="flex items-start gap-2 text-sm text-gray-700">
               <input type="checkbox" className="mt-1" checked={sms.smsShowingRemind} onChange={(e) => saveSms({ ...sms, smsShowingRemind: e.target.checked })} />
               <span>帶看前一天晚上 6 點，自動傳提醒簡訊給客戶</span>
+            </label>
+            <label className="flex items-start gap-2 text-sm text-gray-700">
+              <input type="checkbox" className="mt-1" checked={sms.smsRentRemind} onChange={(e) => saveSms({ ...sms, smsRentRemind: e.target.checked })} />
+              <span>房租過繳租日 1 天還沒登記收款，自動傳簡訊提醒房客<span className="block text-xs text-gray-400">每份租約每月最多一則；內容：月份、金額、繳款日，已繳請忽略</span></span>
             </label>
             <p className="text-xs text-gray-400">業務也可以在客戶頁、屋主卡片按「簡訊」手動發送。只能發給 09 開頭的手機。</p>
             <button onClick={() => api.get('/sms/logs').then((r) => setSmsLogs(r.data))} className="text-xs text-brand">看最近的簡訊紀錄</button>

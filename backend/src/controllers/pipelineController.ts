@@ -5,6 +5,7 @@ import { prisma } from '../app';
 import { audit, diff } from '../services/audit';
 import { canSeeAllClients, feeLimit } from '../services/domain';
 import { smsShowingConfirm } from '../services/showingSms';
+import { taipeiYMD, DAY_MS } from '../utils/dates';
 
 const str = (v: unknown) => (v === undefined ? undefined : String(v ?? '').trim() || null);
 const dateOrNull = (v: unknown) => (v ? new Date(String(v)) : null);
@@ -350,6 +351,14 @@ export async function createDeal(req: AuthRequest, res: Response) {
     res.status(400).json({ error: e.message });
     return;
   }
+  // 出租成交同時建立租約（公司代管／包租）
+  const lz = listing.dealType === 'RENT' && b.lease && typeof b.lease === 'object' ? b.lease : null;
+  const leaseTenant = lz ? String(lz.tenantName ?? client?.name ?? '').trim() : '';
+  if (lz && !leaseTenant) {
+    res.status(400).json({ error: '建立租約要填承租人（或先選客戶）' });
+    return;
+  }
+  const leaseLandlord = lz && listing.ownerId ? (await prisma.owner.findUnique({ where: { id: listing.ownerId }, select: { name: true } }))?.name ?? null : null;
   const deal = await prisma.$transaction(async (tx) => {
     const d = await tx.deal.create({
       data: {
@@ -365,6 +374,22 @@ export async function createDeal(req: AuthRequest, res: Response) {
       await tx.offer.updateMany({ where: { listingId: listing.id, clientId: client.id, status: 'PENDING' }, data: { status: 'ACCEPTED' } });
     }
     await tx.offer.updateMany({ where: { listingId: listing.id, status: 'PENDING' }, data: { status: 'REJECTED', note: '物件已成交' } });
+    // 出租成交 + 勾選「建立租約」（公司代管／包租）：同時建立租約，之後收租、到期提醒都在租約頁
+    if (lz) {
+      const start = dateOrNull(lz.startDate) ?? signedAt;
+      const end = dateOrNull(lz.endDate) ?? new Date(new Date(start).setFullYear(start.getFullYear() + 1) - DAY_MS);
+      const tenantName = leaseTenant;
+      await tx.lease.create({
+        data: {
+          storeId: req.userId!, dealId: d.id, kind: ['包租', '代管', '其他'].includes(lz.kind) ? lz.kind : '代管',
+          tenantName, tenantPhone: String(lz.tenantPhone ?? client?.phone ?? '').trim() || null,
+          landlord: leaseLandlord, rent: Math.round(price), deposit: Number(lz.deposit) > 0 ? Math.round(Number(lz.deposit)) : null,
+          payDay: Number(lz.payDay) >= 1 && Number(lz.payDay) <= 31 ? Math.round(Number(lz.payDay)) : Number(taipeiYMD(start).slice(8, 10)),
+          startDate: start, endDate: end, status: 'ACTIVE', source: '出租成交',
+          note: `由成交建立：${listing.code} ${listing.title}（${listing.address}）`,
+        },
+      });
+    }
     return d;
   });
   await audit(req, 'create', 'deal', deal.id, `${listing.code} ${listing.title}`, {
@@ -453,6 +478,9 @@ export async function updateDeal(req: AuthRequest, res: Response) {
     if ((stage && stage !== cur.stage && (stage === 'CANCELLED' || cur.stage === 'CANCELLED')) || (clientId !== undefined && clientId !== cur.clientId)) {
       await syncAfterDeal(tx, cur.listingId, [cur.clientId, d.clientId]);
     }
+    // 解約：由這筆成交建立的租約一起結束；取消解約則恢復
+    if (stage === 'CANCELLED' && cur.stage !== 'CANCELLED') await tx.lease.updateMany({ where: { dealId: cur.id, status: 'ACTIVE' }, data: { status: 'ENDED' } });
+    if (cur.stage === 'CANCELLED' && stage && stage !== 'CANCELLED') await tx.lease.updateMany({ where: { dealId: cur.id, status: 'ENDED' }, data: { status: 'ACTIVE' } });
     return d;
   });
   const beforeSplits = splitText(cur.splits);
@@ -474,7 +502,13 @@ export async function deleteDeal(req: AuthRequest, res: Response) {
     return;
   }
   const full = await prisma.deal.findUnique({ where: { id: cur.id }, include: { listing: true, splits: { include: { user: { select: { name: true } } } } } });
-  await prisma.deal.delete({ where: { id: cur.id } });
+  // 由這筆成交建立的租約：還沒收過租就一起刪；收過租就保留，只解除連結
+  const leases = await prisma.lease.findMany({ where: { dealId: cur.id }, select: { id: true, _count: { select: { payments: true } } } });
+  await prisma.$transaction([
+    prisma.lease.deleteMany({ where: { id: { in: leases.filter((l) => !l._count.payments).map((l) => l.id) } } }),
+    prisma.lease.updateMany({ where: { id: { in: leases.filter((l) => l._count.payments).map((l) => l.id) } }, data: { dealId: null } }),
+    prisma.deal.delete({ where: { id: cur.id } }),
+  ]);
   await audit(req, 'delete', 'deal', cur.id, full ? `${full.listing.code} ${full.listing.title}` : null, {
     成交價: [Number(cur.price), null], 服務費: [cur.sellerFee + cur.buyerFee, null], 業績分配: [full ? splitText(full.splits) : '', null],
   });

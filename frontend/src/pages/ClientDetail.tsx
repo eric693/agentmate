@@ -77,8 +77,18 @@ export default function ClientDetail() {
     load();
   }
   async function remove() {
-    if (!confirm(`刪除客戶 ${c.name}？追蹤、帶看、出價紀錄會一起刪除。`)) return;
-    await api.delete(`/clients/${c.id}`);
+    if (!confirm(`刪除客戶 ${c.name}？`)) return;
+    try {
+      await api.delete(`/clients/${c.id}`, { silent: true } as any);
+    } catch (e: any) {
+      if (!e.response?.data?.needForce) {
+        alert(e.response?.data?.error ?? '刪除失敗');
+        return;
+      }
+      // 有帶看／出價／成交紀錄：再確認一次
+      if (!confirm(`${e.response.data.error}\n\n確定還是要刪除嗎？`)) return;
+      await api.delete(`/clients/${c.id}?force=1`);
+    }
     navigate('/clients');
   }
 

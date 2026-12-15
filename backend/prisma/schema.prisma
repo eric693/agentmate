@@ -35,6 +35,7 @@ model User {
   lineAutoReply     String? // LINE 官方帳號：客人傳訊息時的自動回覆（空 = 系統預設）
   smsShowingConfirm Boolean   @default(false) // 預約帶看後自動發簡訊給客戶
   smsShowingRemind  Boolean   @default(false) // 帶看前一天自動發簡訊提醒客戶
+  smsRentRemind     Boolean   @default(false) // 房租逾期自動發簡訊提醒房客
   onboarding        Json? // 新進員工報到 SOP 勾選進度 { c: {key:{at,by}}, t: {key:text} }
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
@@ -711,6 +712,7 @@ model Lease {
   last5       String? // 匯款後五碼
   note        String?
   source      String? // 手動／試算表匯入
+  dealId      String? // 由出租成交建立的租約
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -719,6 +721,7 @@ model Lease {
 
   @@index([storeId, status])
   @@index([storeId, endDate])
+  @@index([dealId])
 }
 
 model RentPayment {

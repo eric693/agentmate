@@ -156,6 +156,8 @@ export function DealForm({ listingId = '', clientId = '', price = '', deal, onCl
   const touched = useState(!deal);
   const [err, setErr] = useState('');
   const [saving, setSaving] = useState(false);
+  // 出租成交：同時建立租約（公司代管／包租）
+  const [lease, setLease] = useState({ on: false, kind: '代管', tenantName: '', tenantPhone: '', startDate: '', endDate: '', deposit: '', payDay: '' });
 
   useEffect(() => {
     if (!f.listingId) return;
@@ -192,7 +194,13 @@ export function DealForm({ listingId = '', clientId = '', price = '', deal, onCl
     if (Math.abs(sum - 100) > 0.01) return setErr(`業績分配加總要是 100%（目前 ${sum}%）`);
     setSaving(true);
     try {
-      const body = { ...f, clientId: f.clientId || null, signedAt: new Date(`${f.signedAt}T12:00:00`).toISOString(), splits };
+      const leaseBody = !deal && !sale && lease.on ? {
+        kind: lease.kind, tenantName: lease.tenantName || undefined, tenantPhone: lease.tenantPhone || undefined,
+        startDate: lease.startDate ? new Date(`${lease.startDate}T00:00:00+08:00`).toISOString() : undefined,
+        endDate: lease.endDate ? new Date(`${lease.endDate}T00:00:00+08:00`).toISOString() : undefined,
+        deposit: lease.deposit || undefined, payDay: lease.payDay || undefined,
+      } : undefined;
+      const body = { ...f, clientId: f.clientId || null, signedAt: new Date(`${f.signedAt}T12:00:00`).toISOString(), splits, lease: leaseBody };
       if (deal) {
         await api.put(`/deals/${deal.id}`, body);
         onSaved(null);
@@ -243,6 +251,25 @@ export function DealForm({ listingId = '', clientId = '', price = '', deal, onCl
           </div>
         </div>
         <Field label="備註"><input className="input" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} /></Field>
+        {!deal && listing && !sale && (
+          <div className="bg-warm rounded-xl p-3 space-y-2">
+            <label className="flex items-start gap-2 text-sm text-gray-700">
+              <input type="checkbox" className="mt-1" checked={lease.on} onChange={(e) => setLease({ ...lease, on: e.target.checked })} />
+              <span><span className="font-semibold">同時建立租約</span>（公司代管／包租的物件）<br /><span className="text-xs text-gray-500">建立後在「租約」頁收租、到期與逾期都會自動提醒。月租帶成交月租，承租人沒填就用上面選的客戶。</span></span>
+            </label>
+            {lease.on && (
+              <div className="grid grid-cols-2 gap-2">
+                <Field label="類型"><select className="input" value={lease.kind} onChange={(e) => setLease({ ...lease, kind: e.target.value })}><option>代管</option><option>包租</option><option>其他</option></select></Field>
+                <Field label="每月繳租日（預設起租日）"><input className="input" type="number" min={1} max={31} value={lease.payDay} onChange={(e) => setLease({ ...lease, payDay: e.target.value })} /></Field>
+                <Field label="承租人（選填）"><input className="input" value={lease.tenantName} onChange={(e) => setLease({ ...lease, tenantName: e.target.value })} placeholder="預設：客戶姓名" /></Field>
+                <Field label="承租人電話（選填）"><input className="input" value={lease.tenantPhone} onChange={(e) => setLease({ ...lease, tenantPhone: e.target.value })} placeholder="預設：客戶電話" /></Field>
+                <Field label="起租日（預設簽約日）"><input className="input" type="date" value={lease.startDate} onChange={(e) => setLease({ ...lease, startDate: e.target.value })} /></Field>
+                <Field label="到期日（預設一年）"><input className="input" type="date" value={lease.endDate} onChange={(e) => setLease({ ...lease, endDate: e.target.value })} /></Field>
+                <Field label="押金（元）"><input className="input" type="number" value={lease.deposit} onChange={(e) => setLease({ ...lease, deposit: e.target.value })} /></Field>
+              </div>
+            )}
+          </div>
+        )}
         {!deal && <p className="text-xs text-gray-400">成交後物件標為「已成交」、客戶標為「已成交」，同物件其他出價自動結束。</p>}
         {err && <p className="text-sm text-red-500">{err}</p>}
         <Buttons onClose={onClose} saving={saving} label={deal ? '儲存' : '登錄成交'} />

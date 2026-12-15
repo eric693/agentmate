@@ -20,6 +20,7 @@ const config_1 = require("../config");
 const uploadService_1 = require("../services/uploadService");
 const audit_1 = require("../services/audit");
 const domain_1 = require("../services/domain");
+const automation_1 = require("../services/automation");
 const DEAL_TYPES = ['SALE', 'RENT'];
 const PROPERTY_TYPES = ['APARTMENT', 'MANSION', 'BUILDING', 'TOWNHOUSE', 'SUITE', 'STORE', 'OFFICE', 'FACTORY', 'LAND', 'PARKING'];
 const STATUSES = ['DEVELOPING', 'ACTIVE', 'NEGOTIATING', 'CLOSED', 'WITHDRAWN', 'EXPIRED'];
@@ -200,6 +201,8 @@ async function createListing(req, res) {
                 include: listInclude,
             });
             await (0, audit_1.audit)(req, 'create', 'listing', listing.id, `${listing.code} ${listing.title}`);
+            if (listing.status === 'ACTIVE')
+                (0, automation_1.notifyListingMatches)(listing.id).catch(() => { });
             res.status(201).json(listing);
             return;
         }
@@ -248,6 +251,8 @@ async function updateListing(req, res) {
         await app_1.prisma.offer.updateMany({ where: { listingId: cur.id, status: 'PENDING' }, data: { status: 'REJECTED', note: '物件已下架' } });
     }
     await (0, audit_1.audit)(req, 'update', 'listing', cur.id, `${cur.code} ${cur.title}`, (0, audit_1.diff)(cur, listing));
+    if (listing.status === 'ACTIVE' && cur.status !== 'ACTIVE')
+        (0, automation_1.notifyListingMatches)(listing.id).catch(() => { });
     res.json(listing);
 }
 async function deleteListing(req, res) {
@@ -260,7 +265,15 @@ async function deleteListing(req, res) {
         res.status(409).json({ error: '這個物件有成交紀錄，不能刪除（可改成「下架」）' });
         return;
     }
-    await app_1.prisma.listing.delete({ where: { id: cur.id } });
+    // 由開發轉來的物件被刪掉：開發回到「聯繫中」，並留一筆紀錄
+    const fromProspects = await app_1.prisma.prospect.findMany({ where: { listingId: cur.id, status: 'SIGNED' }, select: { id: true } });
+    await app_1.prisma.$transaction([
+        ...fromProspects.flatMap((p) => [
+            app_1.prisma.prospect.update({ where: { id: p.id }, data: { status: 'CONTACTING', listingId: null } }),
+            app_1.prisma.prospectLog.create({ data: { prospectId: p.id, userId: req.authUserId, method: '其他', content: `轉成的物件 ${cur.code} ${cur.title} 已被刪除，開發狀態改回「聯繫中」。` } }),
+        ]),
+        app_1.prisma.listing.delete({ where: { id: cur.id } }),
+    ]);
     await (0, audit_1.audit)(req, 'delete', 'listing', cur.id, `${cur.code} ${cur.title}`, { 價格: [Number(cur.price ?? 0), null], 狀態: [cur.status, null] });
     res.json({ ok: true });
 }

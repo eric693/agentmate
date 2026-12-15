@@ -352,7 +352,7 @@ export async function notifications(req: AuthRequest, res: Response) {
 export async function getStore(req: AuthRequest, res: Response) {
   const u = await prisma.user.findUnique({
     where: { id: req.userId! },
-    select: { storeName: true, name: true, phone: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true },
+    select: { storeName: true, name: true, phone: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true, smsRentRemind: true },
   });
   res.json({ ...u, smsEnabled: smsEnabled(), lineEnabled: lineEnabled(), webhookUrl: `${config.appUrl}/api/line/webhook` });
 }
@@ -370,11 +370,12 @@ export async function updateStore(req: AuthRequest, res: Response) {
     lineAutoReply: b.lineAutoReply === undefined ? undefined : String(b.lineAutoReply ?? '').trim().slice(0, 1000) || null,
     smsShowingConfirm: typeof b.smsShowingConfirm === 'boolean' ? b.smsShowingConfirm : undefined,
     smsShowingRemind: typeof b.smsShowingRemind === 'boolean' ? b.smsShowingRemind : undefined,
+    smsRentRemind: typeof b.smsRentRemind === 'boolean' ? b.smsRentRemind : undefined,
   };
-  const select = { storeName: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true };
+  const select = { storeName: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true, smsRentRemind: true };
   const before = await prisma.user.findUnique({ where: { id: req.userId! }, select });
   const after = await prisma.user.update({ where: { id: req.userId! }, data, select });
-  await audit(req, 'update', 'store', req.userId!, '店家資料', diff(before, after, ['storeName', 'watermark', 'watermarkText', 'lineAutoReply', 'smsShowingConfirm', 'smsShowingRemind']));
+  await audit(req, 'update', 'store', req.userId!, '店家資料', diff(before, after, ['storeName', 'watermark', 'watermarkText', 'lineAutoReply', 'smsShowingConfirm', 'smsShowingRemind', 'smsRentRemind']));
   res.json(after);
 }
 

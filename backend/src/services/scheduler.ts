@@ -7,6 +7,7 @@ import { allStoreCities, startImport } from './realPriceService';
 import { cleanupOrphanFiles } from './cleanup';
 import { smsShowingRemind } from './showingSms';
 import { DEAL_SOP, SopState, sopChecks } from './sopDefs';
+import { automationJobs } from './automation';
 
 // 自動提醒（LINE 推播給負責業務，業務沒綁就給店長）：
 //   每 10 分鐘：2 小時內的帶看提醒
@@ -15,6 +16,7 @@ import { DEAL_SOP, SopState, sopChecks } from './sopDefs';
 //   每月 2、12、22 日 04:30：更新實價登錄（內政部每 10 天更新一次，含本期最新資料）
 //   每天 03:40：清掉沒用到的照片與文件檔
 //   每天 18:00：明天的帶看發簡訊提醒客戶（店長在設定開啟才發）
+//   每天 09:00 另外跑 automation.ts：租約到期、房租逾期、委託書沒簽、維修逾期
 
 /** 同一件事只通知一次 */
 async function once(key: string) {
@@ -132,7 +134,7 @@ export async function dailyJobs(now = new Date()) {
       result.filings++;
     }
   }
-  return result;
+  return { ...result, ...(await automationJobs(now)) };
 }
 
 /** 每天 18:00：明天的帶看發簡訊提醒客戶（店長在設定開啟的店才發） */

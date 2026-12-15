@@ -23,6 +23,7 @@ const mandatePdf_1 = require("../services/mandatePdf");
 const documentController_1 = require("./documentController");
 const dates_1 = require("../utils/dates");
 const smsService_1 = require("../services/smsService");
+const automation_1 = require("../services/automation");
 // ── 簡訊驗證與審閱期設定 ──
 const OTP_TTL_MS = 10 * 60 * 1000; // 驗證碼 10 分鐘有效
 const OTP_RESEND_MS = 60 * 1000; // 60 秒後才能重寄
@@ -376,6 +377,8 @@ async function signMandateByToken(req, res) {
                 },
             },
         }).catch(() => { });
+        if (listing && (listing.status === 'DEVELOPING' || listing.status === 'EXPIRED'))
+            (0, automation_1.notifyListingMatches)(listing.id).catch(() => { });
         (0, lineService_1.sendAgentOrStore)(listing?.agentId, s.storeId, `✍️ 屋主 ${signerName} 已線上簽署委託書\n${t.listingCode} ${t.title}\n${mandatePdf_1.MANDATE_TYPE_ZH[t.mandateType]}：${t.start}～${t.end}\n已自動存到物件的「文件」。`).catch(() => { });
         res.json({ ok: true, signedAt, today: (0, dates_1.taipeiYMD)(signedAt) });
     }

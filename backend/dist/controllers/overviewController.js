@@ -378,7 +378,7 @@ async function notifications(req, res) {
 async function getStore(req, res) {
     const u = await app_1.prisma.user.findUnique({
         where: { id: req.userId },
-        select: { storeName: true, name: true, phone: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true },
+        select: { storeName: true, name: true, phone: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true, smsRentRemind: true },
     });
     res.json({ ...u, smsEnabled: (0, smsService_1.smsEnabled)(), lineEnabled: (0, lineService_1.lineEnabled)(), webhookUrl: `${config_1.config.appUrl}/api/line/webhook` });
 }
@@ -395,11 +395,12 @@ async function updateStore(req, res) {
         lineAutoReply: b.lineAutoReply === undefined ? undefined : String(b.lineAutoReply ?? '').trim().slice(0, 1000) || null,
         smsShowingConfirm: typeof b.smsShowingConfirm === 'boolean' ? b.smsShowingConfirm : undefined,
         smsShowingRemind: typeof b.smsShowingRemind === 'boolean' ? b.smsShowingRemind : undefined,
+        smsRentRemind: typeof b.smsRentRemind === 'boolean' ? b.smsRentRemind : undefined,
     };
-    const select = { storeName: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true };
+    const select = { storeName: true, watermark: true, watermarkText: true, lineAutoReply: true, smsShowingConfirm: true, smsShowingRemind: true, smsRentRemind: true };
     const before = await app_1.prisma.user.findUnique({ where: { id: req.userId }, select });
     const after = await app_1.prisma.user.update({ where: { id: req.userId }, data, select });
-    await (0, audit_1.audit)(req, 'update', 'store', req.userId, '店家資料', (0, audit_1.diff)(before, after, ['storeName', 'watermark', 'watermarkText', 'lineAutoReply', 'smsShowingConfirm', 'smsShowingRemind']));
+    await (0, audit_1.audit)(req, 'update', 'store', req.userId, '店家資料', (0, audit_1.diff)(before, after, ['storeName', 'watermark', 'watermarkText', 'lineAutoReply', 'smsShowingConfirm', 'smsShowingRemind', 'smsRentRemind']));
     res.json(after);
 }
 // ── 簡訊：手動發送、發送紀錄 ───────────────────────────────────────

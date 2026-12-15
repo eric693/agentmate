@@ -410,8 +410,22 @@ async function deleteClient(req, res) {
         res.status(404).json({ error: '找不到客戶' });
         return;
     }
+    // 有帶看、出價、成交紀錄：預設擋下（刪除會一起刪掉帶看與出價），建議改成「流失／暫停」；再確認一次（force）才刪
+    const [showings, offers, deals] = await Promise.all([
+        app_1.prisma.showing.count({ where: { clientId: cur.id } }),
+        app_1.prisma.offer.count({ where: { clientId: cur.id } }),
+        app_1.prisma.deal.count({ where: { clientId: cur.id } }),
+    ]);
+    if ((showings || offers || deals) && req.query.force !== '1') {
+        const parts = [showings && `帶看 ${showings} 筆`, offers && `出價 ${offers} 筆`, deals && `成交 ${deals} 筆`].filter(Boolean).join('、');
+        res.status(409).json({
+            error: `這位客戶有 ${parts}。刪除會一起刪掉帶看與出價紀錄（成交會保留，但不再連到客戶）。建議改成「流失／暫停」就好。`,
+            needForce: true, counts: { showings, offers, deals },
+        });
+        return;
+    }
     await app_1.prisma.client.delete({ where: { id: cur.id } }); // 追蹤、帶看、出價一起刪；成交保留但不再連到客戶
-    await (0, audit_1.audit)(req, 'delete', 'client', cur.id, cur.name, { 電話: [cur.phone, null], 等級: [cur.grade, null] });
+    await (0, audit_1.audit)(req, 'delete', 'client', cur.id, cur.name, { 電話: [cur.phone, null], 等級: [cur.grade, null], ...(showings || offers ? { 一併刪除: [null, `帶看 ${showings}、出價 ${offers}`] } : {}) });
     res.json({ ok: true });
 }
 async function addFollowUp(req, res) {

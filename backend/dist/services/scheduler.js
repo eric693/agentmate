@@ -16,6 +16,7 @@ const realPriceService_1 = require("./realPriceService");
 const cleanup_1 = require("./cleanup");
 const showingSms_1 = require("./showingSms");
 const sopDefs_1 = require("./sopDefs");
+const automation_1 = require("./automation");
 // 自動提醒（LINE 推播給負責業務，業務沒綁就給店長）：
 //   每 10 分鐘：2 小時內的帶看提醒
 //   每天 09:00：委託到期（30/14/7/1 天前）、委託過期自動標「委託到期」、出價逾期、今日要追蹤的客戶與開發、
@@ -23,6 +24,7 @@ const sopDefs_1 = require("./sopDefs");
 //   每月 2、12、22 日 04:30：更新實價登錄（內政部每 10 天更新一次，含本期最新資料）
 //   每天 03:40：清掉沒用到的照片與文件檔
 //   每天 18:00：明天的帶看發簡訊提醒客戶（店長在設定開啟才發）
+//   每天 09:00 另外跑 automation.ts：租約到期、房租逾期、委託書沒簽、維修逾期
 /** 同一件事只通知一次 */
 async function once(key) {
     try {
@@ -133,7 +135,7 @@ async function dailyJobs(now = new Date()) {
             result.filings++;
         }
     }
-    return result;
+    return { ...result, ...(await (0, automation_1.automationJobs)(now)) };
 }
 /** 每天 18:00：明天的帶看發簡訊提醒客戶（店長在設定開啟的店才發） */
 async function smsRemindTomorrow(now = new Date()) {

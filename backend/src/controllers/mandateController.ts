@@ -11,6 +11,7 @@ import { buildMandatePdf, mandateClauses, MandateTerms, MANDATE_TYPE_ZH, priceZh
 import { DOC_DIR } from './documentController';
 import { taipeiYMD, DAY_MS } from '../utils/dates';
 import { sendSms, smsEnabled, mobileOf } from '../services/smsService';
+import { notifyListingMatches } from '../services/automation';
 
 // ── 簡訊驗證與審閱期設定 ──
 const OTP_TTL_MS = 10 * 60 * 1000; // 驗證碼 10 分鐘有效
@@ -377,6 +378,7 @@ export async function signMandateByToken(req: Request, res: Response) {
         },
       },
     }).catch(() => {});
+    if (listing && (listing.status === 'DEVELOPING' || listing.status === 'EXPIRED')) notifyListingMatches(listing.id).catch(() => {});
     sendAgentOrStore(listing?.agentId, s.storeId, `✍️ 屋主 ${signerName} 已線上簽署委託書\n${t.listingCode} ${t.title}\n${MANDATE_TYPE_ZH[t.mandateType]}：${t.start}～${t.end}\n已自動存到物件的「文件」。`).catch(() => {});
     res.json({ ok: true, signedAt, today: taipeiYMD(signedAt) });
   } catch (e) {
