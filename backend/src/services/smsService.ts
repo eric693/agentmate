@@ -18,11 +18,12 @@ export function mobileOf(phone?: string | null) {
 /** 三竹回應的 statuscode：0 預約、1/2 已送達業者、4 已送達手機 = 成功 */
 const OK_CODES = new Set(['0', '1', '2', '4']);
 
-export async function sendSms(opts: { storeId: string; phone: string; body: string; kind: string; userId?: string | null }) {
+/** logBody：寫進 SmsLog 的內容（驗證碼簡訊要遮掉碼，不讓能看簡訊紀錄的人拿到） */
+export async function sendSms(opts: { storeId: string; phone: string; body: string; kind: string; userId?: string | null; logBody?: string }) {
   const phone = mobileOf(opts.phone);
   const body = opts.body.trim().slice(0, 670); // 長簡訊上限 70 字 × 約 9 則，避免誤發超長內容
   const log = (status: string, extra: { error?: string; msgId?: string } = {}) =>
-    prisma.smsLog.create({ data: { storeId: opts.storeId, userId: opts.userId ?? null, kind: opts.kind, phone: phone ?? opts.phone, body, status, ...extra } });
+    prisma.smsLog.create({ data: { storeId: opts.storeId, userId: opts.userId ?? null, kind: opts.kind, phone: phone ?? opts.phone, body: opts.logBody ?? body, status, ...extra } });
 
   if (!phone) {
     await log('FAILED', { error: '不是手機號碼' });

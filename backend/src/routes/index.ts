@@ -34,7 +34,10 @@ import {
   listSites, createSite, updateSite, deleteSite, listSpares, createSpare, updateSpare, deleteSpare,
   getReportLink, resetReportLink, publicRepairForm, submitPublicRepair,
 } from '../controllers/repairController';
-import { listMandateSigns, createMandateSign, cancelMandateSign, getMandateByToken, signMandateByToken, mandatePdfByToken } from '../controllers/mandateController';
+import {
+  listMandateSigns, createMandateSign, cancelMandateSign, getMandateByToken, signMandateByToken, mandatePdfByToken,
+  mandateSignConfig, sendMandateOtp, verifyMandateOtp,
+} from '../controllers/mandateController';
 import {
   dashboard, calendar, performance, performanceTrend, notifications, getStore, updateStore, publicListing, sendSmsManual, listSmsLogs,
 } from '../controllers/overviewController';
@@ -102,6 +105,7 @@ router.post('/listings/:id/documents', requireAuth, uploadDocument);
 router.put('/listings/:id/documents/:docId', requireAuth, updateDocument);
 router.get('/listings/:id/documents/:docId/file', requireAuth, downloadDocument);
 router.delete('/listings/:id/documents/:docId', requireAuth, deleteDocument);
+router.get('/mandate-signs/config', requireAuth, mandateSignConfig);
 router.get('/listings/:id/mandate-signs', requireAuth, listMandateSigns);
 router.post('/listings/:id/mandate-signs', requireAuth, createMandateSign);
 router.delete('/listings/:id/mandate-signs/:sid', requireAuth, cancelMandateSign);
@@ -216,5 +220,7 @@ router.get('/public/listings/:token', publicListing);
 router.get('/public/mandate/:token', getMandateByToken);
 router.post('/public/mandate/:token', signMandateByToken);
 router.get('/public/mandate/:token/pdf', mandatePdfByToken);
+router.post('/public/mandate/:token/otp', sendMandateOtp);
+router.post('/public/mandate/:token/otp/verify', verifyMandateOtp);
 
 export default router;

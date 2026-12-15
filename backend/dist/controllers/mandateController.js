@@ -3,10 +3,13 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.mandateSignConfig = mandateSignConfig;
 exports.listMandateSigns = listMandateSigns;
 exports.createMandateSign = createMandateSign;
 exports.cancelMandateSign = cancelMandateSign;
 exports.getMandateByToken = getMandateByToken;
+exports.sendMandateOtp = sendMandateOtp;
+exports.verifyMandateOtp = verifyMandateOtp;
 exports.signMandateByToken = signMandateByToken;
 exports.mandatePdfByToken = mandatePdfByToken;
 // 委託書線上簽署：業務產生連結（LINE 傳給屋主）→ 屋主手機開啟、確認條款、手寫簽名 → 自動產生 PDF 存入物件「文件」
@@ -19,6 +22,30 @@ const lineService_1 = require("../services/lineService");
 const mandatePdf_1 = require("../services/mandatePdf");
 const documentController_1 = require("./documentController");
 const dates_1 = require("../utils/dates");
+const smsService_1 = require("../services/smsService");
+// ── 簡訊驗證與審閱期設定 ──
+const OTP_TTL_MS = 10 * 60 * 1000; // 驗證碼 10 分鐘有效
+const OTP_RESEND_MS = 60 * 1000; // 60 秒後才能重寄
+const OTP_MAX_SENDS = 5; // 每份最多寄 5 次
+const OTP_MAX_ATTEMPTS = 5; // 每組碼最多輸入錯 5 次
+const OTP_VALID_MS = 30 * 60 * 1000; // 驗證通過後 30 分鐘內要完成簽署
+const REVIEW_MS = 3 * dates_1.DAY_MS; // 定型化契約審閱期 3 日
+const maskPhone = (p) => (p ? p.replace(/^(\d{4})\d+(\d{3})$/, '$1***$2') : null);
+const otpHashOf = (token, code) => crypto_1.default.createHash('sha256').update(`${token}:${code}`).digest('hex');
+const clientIp = (req) => String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+const EVENT_ZH = {
+    created: '業務建立簽署連結', viewed: '委託人首次開啟', otp_sent: '寄出簡訊驗證碼', otp_failed: '驗證碼輸入錯誤',
+    otp_verified: '簡訊驗證成功', signed: '委託人完成簽署',
+};
+/** 簽署歷程（寫入 PDF 作為舉證紀錄） */
+async function addEvent(id, ev, at = new Date()) {
+    const cur = await app_1.prisma.mandateSign.findUnique({ where: { id }, select: { events: true } });
+    const list = Array.isArray(cur?.events) ? cur.events : [];
+    await app_1.prisma.mandateSign.update({ where: { id }, data: { events: [...list, { ...ev, at: at.toISOString() }].slice(-100) } });
+}
+function mandateSignConfig(_req, res) {
+    res.json({ smsEnabled: (0, smsService_1.smsEnabled)() });
+}
 const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v ?? '')) ? String(v) : null);
 const num = (v) => (v === '' || v == null || !Number.isFinite(Number(v)) ? null : Number(v));
 async function storeListing(req) {
@@ -33,10 +60,11 @@ async function listMandateSigns(req, res) {
         res.status(404).json({ error: '找不到物件' });
         return;
     }
-    res.json(await app_1.prisma.mandateSign.findMany({
+    const rows = await app_1.prisma.mandateSign.findMany({
         where: { listingId: l.id }, orderBy: { createdAt: 'desc' },
         include: { createdBy: { select: { name: true } } },
-    }));
+    });
+    res.json(rows.map(({ otpHash, ...r }) => r));
 }
 /** 建立簽署連結：條件預設帶物件上的委託資料，可在送出前修改 */
 async function createMandateSign(req, res) {
@@ -56,6 +84,22 @@ async function createMandateSign(req, res) {
         res.status(400).json({ error: '請填寫正確的委託期間（結束日要晚於開始日）' });
         return;
     }
+    // 簡訊驗證：預設要；不用時要寫原因（會印在委託書上）
+    const requireOtp = b.requireOtp !== false;
+    const otpSkipReason = requireOtp ? null : String(b.otpSkipReason ?? '').trim().slice(0, 200);
+    const ownerMobile = (0, smsService_1.mobileOf)(String(b.ownerPhone ?? l.owner?.phone ?? ''));
+    if (requireOtp && !(0, smsService_1.smsEnabled)()) {
+        res.status(400).json({ error: '系統尚未設定簡訊帳號，無法使用簡訊驗證；請聯絡店長設定，或取消勾選簡訊驗證並填寫原因' });
+        return;
+    }
+    if (requireOtp && !ownerMobile) {
+        res.status(400).json({ error: '簡訊驗證需要屋主的手機號碼（09 開頭）' });
+        return;
+    }
+    if (!requireOtp && !otpSkipReason) {
+        res.status(400).json({ error: '不使用簡訊驗證時，請填寫原因（例：屋主無台灣手機）' });
+        return;
+    }
     const store = await app_1.prisma.user.findUnique({ where: { id: req.userId }, select: { storeName: true, name: true } });
     const agent = l.agent ?? (await app_1.prisma.user.findUnique({ where: { id: req.authUserId }, select: { id: true, name: true, phone: true } }));
     const terms = {
@@ -64,7 +108,7 @@ async function createMandateSign(req, res) {
         feeRate: num(b.feeRate) ?? (l.sellerFeeRate == null ? null : Number(l.sellerFeeRate)),
         listingCode: l.code, title: l.title, address: l.address, community: l.community, propertyType: l.propertyType,
         buildingPing: l.buildingPing == null ? null : Number(l.buildingPing), landPing: l.landPing == null ? null : Number(l.landPing),
-        parking: l.parking, ownerName, ownerPhone: String(b.ownerPhone ?? l.owner?.phone ?? '').trim() || null,
+        parking: l.parking, ownerName, ownerPhone: (requireOtp ? ownerMobile : null) ?? (String(b.ownerPhone ?? l.owner?.phone ?? '').trim() || null),
         storeName: store?.storeName || store?.name || '本公司', agentName: agent?.name ?? '', agentPhone: agent?.phone ?? null,
         extra: String(b.extra ?? '').trim().slice(0, 1000) || null,
     };
@@ -74,10 +118,15 @@ async function createMandateSign(req, res) {
         data: {
             storeId: req.userId, listingId: l.id, token: crypto_1.default.randomBytes(18).toString('base64url'), terms: terms,
             ownerName, ownerPhone: terms.ownerPhone, createdById: req.authUserId, expiresAt: new Date(Date.now() + 14 * dates_1.DAY_MS),
+            requireOtp, otpSkipReason,
+            events: [{ at: new Date().toISOString(), type: 'created', note: `${agent?.name ?? ''}${requireOtp ? `；簡訊驗證 ${maskPhone(terms.ownerPhone)}` : `；不使用簡訊驗證：${otpSkipReason}`}` }],
         },
         include: { createdBy: { select: { name: true } } },
     });
-    await (0, audit_1.audit)(req, 'create', 'mandate', l.id, `${l.code} ${l.title}`, { 委託人: [null, ownerName], 委託種類: [null, mandatePdf_1.MANDATE_TYPE_ZH[terms.mandateType]], 委託期間: [null, `${start}～${end}`] });
+    await (0, audit_1.audit)(req, 'create', 'mandate', l.id, `${l.code} ${l.title}`, {
+        委託人: [null, ownerName], 委託種類: [null, mandatePdf_1.MANDATE_TYPE_ZH[terms.mandateType]], 委託期間: [null, `${start}～${end}`],
+        簡訊驗證: [null, requireOtp ? `要（${maskPhone(terms.ownerPhone)}）` : `不用：${otpSkipReason}`],
+    });
     res.status(201).json(s);
 }
 async function cancelMandateSign(req, res) {
@@ -106,14 +155,116 @@ async function getMandateByToken(req, res) {
         res.status(r.status).json({ error: r.error });
         return;
     }
-    const t = r.s.terms;
+    let s = r.s;
+    // 第一次開啟：記錄時間（審閱期起算）
+    if (s.status === 'PENDING' && !s.firstViewedAt) {
+        const now = new Date();
+        const n = await app_1.prisma.mandateSign.updateMany({ where: { id: s.id, firstViewedAt: null }, data: { firstViewedAt: now } });
+        if (n.count) {
+            await addEvent(s.id, { type: 'viewed', ip: clientIp(req) }, now);
+            s = { ...s, firstViewedAt: now };
+        }
+    }
+    const t = s.terms;
+    const now = Date.now();
     res.json({
-        status: r.s.status, signedAt: r.s.signedAt, signerName: r.s.signerName, expiresAt: r.s.expiresAt,
-        terms: { ...t, ownerPhone: t.ownerPhone ? t.ownerPhone.replace(/^(\d{4})\d+(\d{3})$/, '$1***$2') : null },
+        status: s.status, signedAt: s.signedAt, signerName: s.signerName, expiresAt: s.expiresAt,
+        requireOtp: s.requireOtp, otpPhone: maskPhone(t.ownerPhone),
+        otpVerified: Boolean(s.otpVerifiedAt && now - s.otpVerifiedAt.getTime() < OTP_VALID_MS),
+        otpResendIn: s.otpSentAt ? Math.max(0, Math.ceil((s.otpSentAt.getTime() + OTP_RESEND_MS - now) / 1000)) : 0,
+        otpSendsLeft: Math.max(0, OTP_MAX_SENDS - s.otpSendCount),
+        firstViewedAt: s.firstViewedAt, reviewUntil: s.firstViewedAt ? new Date(s.firstViewedAt.getTime() + REVIEW_MS) : null,
+        pdfHash: s.status === 'SIGNED' ? s.pdfHash : null,
+        terms: { ...t, ownerPhone: maskPhone(t.ownerPhone) },
         title: t.dealType === 'SALE' ? '不動產委託銷售契約書' : '不動產委託出租契約書',
         mandateTypeZh: mandatePdf_1.MANDATE_TYPE_ZH[t.mandateType], priceZh: (0, mandatePdf_1.priceZh)(t), feeZh: (0, mandatePdf_1.feeZh)(t),
         clauses: (0, mandatePdf_1.mandateClauses)(t),
     });
+}
+/** 寄簡訊驗證碼到業務建立時填的手機（簽署頁不能改號碼） */
+async function sendMandateOtp(req, res) {
+    const r = await byToken(req.params.token);
+    if (!r.s) {
+        res.status(r.status).json({ error: r.error });
+        return;
+    }
+    const s = r.s;
+    const t = s.terms;
+    if (s.status !== 'PENDING' || !s.requireOtp) {
+        res.status(409).json({ error: '這份委託書不需要簡訊驗證' });
+        return;
+    }
+    const phone = (0, smsService_1.mobileOf)(t.ownerPhone);
+    if (!phone) {
+        res.status(400).json({ error: '委託書上的手機號碼有誤，請聯絡承辦業務' });
+        return;
+    }
+    if (s.otpSendCount >= OTP_MAX_SENDS) {
+        res.status(429).json({ error: '驗證碼寄送次數已達上限，請聯絡承辦業務重新產生連結' });
+        return;
+    }
+    if (s.otpSentAt && Date.now() - s.otpSentAt.getTime() < OTP_RESEND_MS) {
+        res.status(429).json({ error: '驗證碼剛寄出，請稍候一分鐘再重寄' });
+        return;
+    }
+    const code = String(crypto_1.default.randomInt(0, 1000000)).padStart(6, '0');
+    const now = new Date();
+    // 先記錄寄送（同時檢查沒有被別的請求搶先），再發簡訊
+    const n = await app_1.prisma.mandateSign.updateMany({
+        where: { id: s.id, otpSendCount: s.otpSendCount },
+        data: { otpHash: otpHashOf(s.token, code), otpExpiresAt: new Date(now.getTime() + OTP_TTL_MS), otpSentAt: now, otpSendCount: { increment: 1 }, otpAttempts: 0 },
+    });
+    if (!n.count) {
+        res.status(429).json({ error: '驗證碼剛寄出，請稍候一分鐘再重寄' });
+        return;
+    }
+    const body = `【${t.storeName}】委託書簽署驗證碼：${code}，10 分鐘內有效。請勿將驗證碼告訴任何人（包含業務人員）。`;
+    const sent = await (0, smsService_1.sendSms)({ storeId: s.storeId, phone, body, kind: 'MANDATE_OTP', logBody: body.replace(code, '******') });
+    if (!sent.ok) {
+        await app_1.prisma.mandateSign.update({ where: { id: s.id }, data: { otpHash: null, otpSentAt: null, otpSendCount: { decrement: 1 } } });
+        res.status(502).json({ error: sent.error ?? '簡訊寄送失敗，請稍後再試' });
+        return;
+    }
+    await addEvent(s.id, { type: 'otp_sent', ip: clientIp(req), note: maskPhone(phone) ?? undefined }, now);
+    res.json({ ok: true, phone: maskPhone(phone), resendIn: OTP_RESEND_MS / 1000, sendsLeft: OTP_MAX_SENDS - s.otpSendCount - 1 });
+}
+async function verifyMandateOtp(req, res) {
+    const r = await byToken(req.params.token);
+    if (!r.s) {
+        res.status(r.status).json({ error: r.error });
+        return;
+    }
+    const s = r.s;
+    const code = String(req.body?.code ?? '').replace(/\D/g, '');
+    if (s.status !== 'PENDING' || !s.requireOtp) {
+        res.status(409).json({ error: '這份委託書不需要簡訊驗證' });
+        return;
+    }
+    if (!s.otpHash || !s.otpExpiresAt) {
+        res.status(400).json({ error: '請先按「寄送驗證碼」' });
+        return;
+    }
+    if (s.otpExpiresAt < new Date()) {
+        res.status(400).json({ error: '驗證碼已過期，請重新寄送' });
+        return;
+    }
+    if (s.otpAttempts >= OTP_MAX_ATTEMPTS) {
+        res.status(429).json({ error: '輸入錯誤太多次，請重新寄送驗證碼' });
+        return;
+    }
+    const ok = code.length === 6 && crypto_1.default.timingSafeEqual(Buffer.from(otpHashOf(s.token, code)), Buffer.from(s.otpHash));
+    if (!ok) {
+        const left = OTP_MAX_ATTEMPTS - s.otpAttempts - 1;
+        // 錯太多次就作廢這組碼
+        await app_1.prisma.mandateSign.update({ where: { id: s.id }, data: { otpAttempts: { increment: 1 }, ...(left <= 0 ? { otpHash: null } : {}) } });
+        await addEvent(s.id, { type: 'otp_failed', ip: clientIp(req) });
+        res.status(400).json({ error: left > 0 ? `驗證碼不正確，還可以再試 ${left} 次` : '輸入錯誤太多次，請重新寄送驗證碼' });
+        return;
+    }
+    const now = new Date();
+    await app_1.prisma.mandateSign.update({ where: { id: s.id }, data: { otpVerifiedAt: now, otpHash: null } });
+    await addEvent(s.id, { type: 'otp_verified', ip: clientIp(req), note: maskPhone(s.terms.ownerPhone) ?? undefined }, now);
+    res.json({ ok: true });
 }
 const ID_RE = /^[A-Z][12489]\d{8}$/; // 本國人與新式居留證
 async function signMandateByToken(req, res) {
@@ -142,6 +293,17 @@ async function signMandateByToken(req, res) {
         res.status(400).json({ error: '身分證字號格式不正確' });
         return;
     }
+    if (s.requireOtp && !(s.otpVerifiedAt && Date.now() - s.otpVerifiedAt.getTime() < OTP_VALID_MS)) {
+        res.status(403).json({ error: '請先完成簡訊驗證（驗證後 30 分鐘內要完成簽署）', needOtp: true });
+        return;
+    }
+    // 審閱期：首次開啟未滿三日要勾選自願提前簽署
+    const viewedAt = s.firstViewedAt ?? s.createdAt;
+    const early = Date.now() - viewedAt.getTime() < REVIEW_MS;
+    if (early && !req.body.reviewWaived) {
+        res.status(400).json({ error: '尚未滿三日審閱期：請勾選「已充分審閱，自願於審閱期滿前簽署」，或於審閱期滿後再簽署' });
+        return;
+    }
     const image = m ? Buffer.from(m[1], 'base64') : null;
     if (!image || image.length < 800 || image.length > 2 * 1024 * 1024) {
         res.status(400).json({ error: '請在簽名框內簽名' });
@@ -156,11 +318,18 @@ async function signMandateByToken(req, res) {
     try {
         const t = s.terms;
         const signedAt = new Date();
-        const ip = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '').split(',')[0].trim();
+        const ip = clientIp(req);
         const ua = String(req.headers['user-agent'] ?? '');
         const masked = idNo ? `${idNo.slice(0, 3)}****${idNo.slice(-3)}` : null;
         const hash = crypto_1.default.createHash('sha256').update(JSON.stringify(t)).digest('hex');
-        const pdf = await (0, mandatePdf_1.buildMandatePdf)(t, { signerName, signerIdNo: masked, signedAt, ip, ua, image, hash });
+        const events = [...(Array.isArray(s.events) ? s.events : []), { at: signedAt.toISOString(), type: 'signed', ip }];
+        const pdf = await (0, mandatePdf_1.buildMandatePdf)(t, {
+            signerName, signerIdNo: masked, signedAt, ip, ua, image, hash,
+            otp: s.requireOtp ? { phone: maskPhone(t.ownerPhone) ?? '', verifiedAt: s.otpVerifiedAt } : null,
+            otpSkipReason: s.otpSkipReason, viewedAt, reviewWaived: early,
+            events: events.map((e) => ({ at: new Date(e.at), label: EVENT_ZH[e.type] ?? e.type, ip: e.ip, note: e.note })),
+        });
+        const pdfHash = crypto_1.default.createHash('sha256').update(pdf).digest('hex');
         const file = `${Date.now()}-${crypto_1.default.randomBytes(8).toString('hex')}.pdf`;
         fs_1.default.mkdirSync(documentController_1.DOC_DIR, { recursive: true });
         fs_1.default.writeFileSync(path_1.default.join(documentController_1.DOC_DIR, file), pdf);
@@ -168,13 +337,17 @@ async function signMandateByToken(req, res) {
         const doc = await app_1.prisma.listingDocument.create({
             data: {
                 storeId: s.storeId, listingId: s.listingId, kind: '委託書', name: `委託書-${t.listingCode}-${signerName}-線上簽署.pdf`,
-                path: file, size: pdf.length, mime: 'application/pdf', note: `屋主線上簽署（${mandatePdf_1.MANDATE_TYPE_ZH[t.mandateType]} ${t.start}～${t.end}）`,
+                path: file, size: pdf.length, mime: 'application/pdf',
+                note: `屋主線上簽署（${mandatePdf_1.MANDATE_TYPE_ZH[t.mandateType]} ${t.start}～${t.end}）${s.requireOtp ? `・簡訊驗證 ${maskPhone(t.ownerPhone)}` : '・未簡訊驗證'}・SHA-256 ${pdfHash.slice(0, 16)}…`,
                 uploadedById: s.createdById,
             },
         });
         await app_1.prisma.mandateSign.update({
             where: { id: s.id },
-            data: { status: 'SIGNED', signerName, signerIdNo: masked, signedAt, signIp: ip, signUa: ua.slice(0, 300), documentId: doc.id },
+            data: {
+                status: 'SIGNED', signerName, signerIdNo: masked, signedAt, signIp: ip, signUa: ua.slice(0, 300), documentId: doc.id,
+                pdfHash, reviewWaived: early, events: events,
+            },
         });
         // 物件的委託資料同步成簽好的條件；開發中的物件轉為銷售中
         if (listing) {
@@ -196,6 +369,8 @@ async function signMandateByToken(req, res) {
                 storeId: s.storeId, userId: null, userName: `${signerName}（屋主）`, action: 'sign', entity: 'mandate', entityId: s.listingId,
                 label: `${t.listingCode} ${t.title}`, changes: {
                     委託種類: [null, mandatePdf_1.MANDATE_TYPE_ZH[t.mandateType]], 委託期間: [null, `${t.start}～${t.end}`], 簽署人: [null, signerName],
+                    身分驗證: [null, s.requireOtp ? `簡訊 ${maskPhone(t.ownerPhone)}` : `未簡訊驗證（${s.otpSkipReason ?? ''}）`],
+                    ...(early ? { 審閱期: [null, '自願提前簽署'] } : {}),
                     ...(t.price != null && listing && Number(listing.price ?? NaN) !== t.price ? { 價格: [listing.price == null ? null : Number(listing.price), t.price] } : {}),
                     ...(listing?.status === 'DEVELOPING' ? { 狀態: ['開發中', '銷售中'] } : listing?.status === 'EXPIRED' ? { 狀態: ['委託到期', '銷售中'] } : {}),
                 },

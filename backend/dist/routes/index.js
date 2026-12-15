@@ -78,6 +78,7 @@ router.post('/listings/:id/documents', auth_1.requireAuth, documentController_1.
 router.put('/listings/:id/documents/:docId', auth_1.requireAuth, documentController_1.updateDocument);
 router.get('/listings/:id/documents/:docId/file', auth_1.requireAuth, documentController_1.downloadDocument);
 router.delete('/listings/:id/documents/:docId', auth_1.requireAuth, documentController_1.deleteDocument);
+router.get('/mandate-signs/config', auth_1.requireAuth, mandateController_1.mandateSignConfig);
 router.get('/listings/:id/mandate-signs', auth_1.requireAuth, mandateController_1.listMandateSigns);
 router.post('/listings/:id/mandate-signs', auth_1.requireAuth, mandateController_1.createMandateSign);
 router.delete('/listings/:id/mandate-signs/:sid', auth_1.requireAuth, mandateController_1.cancelMandateSign);
@@ -179,4 +180,6 @@ router.get('/public/listings/:token', overviewController_1.publicListing);
 router.get('/public/mandate/:token', mandateController_1.getMandateByToken);
 router.post('/public/mandate/:token', mandateController_1.signMandateByToken);
 router.get('/public/mandate/:token/pdf', mandateController_1.mandatePdfByToken);
+router.post('/public/mandate/:token/otp', mandateController_1.sendMandateOtp);
+router.post('/public/mandate/:token/otp/verify', mandateController_1.verifyMandateOtp);
 exports.default = router;

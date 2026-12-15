@@ -59,14 +59,21 @@ export function mandateClauses(t: MandateTerms): [string, string][] {
     ['受託人義務', `受託人應盡善良管理人之注意義務，據實提供市場行情與實價登錄資料，定期向委託人回報帶看、出價情形；製作不動產說明書並經委託人確認後，始得交付買方（承租方）。`],
     ['委託人義務', `委託人應據實告知標的現況（含有無漏水、海砂屋、輻射屋、凶宅、違建、占用、租約或抵押等），並提供權狀、謄本等必要文件。因隱匿致受託人或第三人受損害者，委託人應負賠償責任。`],
     ['個人資料', `受託人僅於本委託目的範圍內蒐集、處理及利用委託人之個人資料，並依個人資料保護法妥善保管。`],
-    ['電子簽署', `雙方同意以電子方式簽署本委託書，其效力與書面簽名蓋章相同（電子簽章法第 4、9 條）。委託人得隨時向受託人索取本委託書副本。`],
+    ['契約審閱', `本委託書於委託人收受（首次開啟）時起，有三日以上之審閱期間。委託人於審閱期滿前簽署者，係已充分了解本委託書內容並出於自願。`],
+    ['電子簽署', `雙方同意以電子方式簽署本委託書，其效力與書面簽名蓋章相同（電子簽章法第 4、9 條）。簽署時以傳送至委託人手機之簡訊驗證碼，或其他經雙方同意之方式確認簽署人身分；簽署歷程（時間、IP、驗證紀錄）與文件雜湊值併同保存，以確保內容完整未經竄改。委託人得隨時向受託人索取本委託書副本。`],
     ...(t.extra ? [['其他約定', t.extra] as [string, string]] : []),
   ];
 }
 
 export async function buildMandatePdf(t: MandateTerms, sig: {
   signerName: string; signerIdNo: string | null; signedAt: Date; ip: string; ua: string; image: Buffer; hash: string;
+  otp?: { phone: string; verifiedAt: Date } | null; // 簡訊驗證結果
+  otpSkipReason?: string | null; // 未使用簡訊驗證的原因
+  viewedAt?: Date | null; // 首次開啟（審閱期起算）
+  reviewWaived?: boolean; // 未滿三日審閱期即簽署
+  events?: { at: Date; label: string; ip?: string; note?: string }[]; // 簽署歷程
 }): Promise<Buffer> {
+  const tw = (d: Date) => new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(d).replace(/[\s\u2000-\u200f\u202f\u205f\u3000]+/g, ' ');
   const doc = new PDFDocument({ size: 'A4', margins: { top: 56, bottom: 56, left: 60, right: 60 }, info: { Title: `委託書 ${t.listingCode}` } });
   doc.registerFont('R', FONT, FONT_NAME);
   doc.registerFont('B', BOLD, BOLD_NAME);
@@ -99,7 +106,7 @@ export async function buildMandatePdf(t: MandateTerms, sig: {
   doc.image(sig.image, 100, y + 32, { fit: [200, 80] });
   doc.text(`乙方（受託人）：${t.storeName}`, 330, y);
   doc.text(`承辦業務：${t.agentName}`, 330, y + 18);
-  doc.text(`簽署日期：${new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', dateStyle: 'long', timeStyle: 'short', hour12: false }).format(sig.signedAt).replace(/[\u202f\u00a0]/g, ' ')}`, 60, y + 124);
+  doc.text(`簽署日期：${new Intl.DateTimeFormat('zh-TW', { timeZone: 'Asia/Taipei', dateStyle: 'long', timeStyle: 'short', hour12: false }).format(sig.signedAt).replace(/[\s\u2000-\u200f\u202f\u205f\u3000]+/g, ' ')}`, 60, y + 124);
 
   // 電子簽署紀錄
   doc.moveDown(2).fontSize(8).fillColor('#888');
@@ -107,6 +114,18 @@ export async function buildMandatePdf(t: MandateTerms, sig: {
   doc.text(`簽署時間（UTC）：${sig.signedAt.toISOString()}　IP：${sig.ip}`);
   doc.text(`裝置：${sig.ua.slice(0, 140)}`);
   doc.text(`委託條件雜湊（SHA-256）：${sig.hash}`);
+  doc.text(sig.otp
+    ? `身分驗證：簡訊驗證碼傳送至委託人手機 ${sig.otp.phone}，於 ${tw(sig.otp.verifiedAt)}（台北時間）驗證成功`
+    : `身分驗證：未使用簡訊驗證（原因：${sig.otpSkipReason || '未填'}）`);
+  if (sig.viewedAt) {
+    const days = Math.floor((sig.signedAt.getTime() - sig.viewedAt.getTime()) / 86400000);
+    doc.text(`契約審閱：委託人於 ${tw(sig.viewedAt)} 首次開啟，於 ${tw(sig.signedAt)} 簽署（約 ${days} 日）${sig.reviewWaived ? '；未滿三日審閱期，委託人勾選已充分審閱並自願提前簽署' : ''}`);
+  }
+  if (sig.events?.length) {
+    doc.moveDown(0.3).text('簽署歷程（台北時間）：');
+    for (const e of sig.events) doc.text(`　${tw(e.at)}　${e.label}${e.note ? `（${e.note}）` : ''}${e.ip ? `　IP ${e.ip}` : ''}`);
+  }
+  doc.moveDown(0.3);
   doc.text('本文件由 AgentMate 房仲系統於委託人完成線上簽署時自動產生並歸檔。');
   doc.end();
   return done;

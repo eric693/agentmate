@@ -563,6 +563,21 @@ model MandateSign {
   documentId  String?
   createdById String?
   expiresAt   DateTime
+
+  // 簡訊驗證（電子簽章法：確認簽署人身分）
+  requireOtp    Boolean   @default(false)
+  otpSkipReason String? // 不用簡訊驗證的原因（例：屋主無台灣手機）
+  otpHash       String? // 驗證碼雜湊（不存明碼）
+  otpExpiresAt  DateTime?
+  otpSentAt     DateTime?
+  otpSendCount  Int       @default(0)
+  otpAttempts   Int       @default(0)
+  otpVerifiedAt DateTime?
+
+  firstViewedAt DateTime? // 屋主第一次開啟（審閱期起算）
+  reviewWaived  Boolean   @default(false) // 未滿三日審閱期，屋主勾選自願提前簽署
+  pdfHash       String? // 簽好的 PDF SHA-256（防竄改）
+  events        Json      @default("[]") // 簽署歷程：建立、開啟、寄驗證碼、驗證、簽署（時間、IP）
   createdAt   DateTime  @default(now())
 
   listing   Listing @relation(fields: [listingId], references: [id], onDelete: Cascade)
@@ -662,7 +677,7 @@ model SmsLog {
   id        String   @id @default(cuid())
   storeId   String
   userId    String? // 手動發送者（自動發送為空）
-  kind      String // MANUAL 手動 / SHOWING_CONFIRM 帶看確認 / SHOWING_REMIND 帶看提醒
+  kind      String // MANUAL 手動 / SHOWING_CONFIRM 帶看確認 / SHOWING_REMIND 帶看提醒 / MANDATE_OTP 委託書簽署驗證碼
   phone     String
   body      String
   status    String // SENT 已送出 / FAILED 失敗 / DISABLED 未設定簡訊帳號

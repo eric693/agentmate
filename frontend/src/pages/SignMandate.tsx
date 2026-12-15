@@ -1,7 +1,7 @@
-// 屋主線上簽委託書（公開頁，不需登入）：看條款 → 填姓名 → 手寫簽名 → 送出
+// 屋主線上簽委託書（公開頁，不需登入）：看條款 → 簡訊驗證身分 → 填姓名 → 手寫簽名 → 送出
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { CheckCircle2, Download, Eraser } from 'lucide-react';
+import { CheckCircle2, Download, Eraser, ShieldCheck } from 'lucide-react';
 import api from '../api/client';
 
 export default function SignMandate() {
@@ -15,16 +15,57 @@ export default function SignMandate() {
   const [busy, setBusy] = useState(false);
   const [formErr, setFormErr] = useState('');
   const canvas = useRef<HTMLCanvasElement>(null);
+  const [waive, setWaive] = useState(false);
+  // 簡訊驗證
+  const [code, setCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [otpMsg, setOtpMsg] = useState('');
+  const [otpErr, setOtpErr] = useState('');
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const t = setTimeout(() => setResendIn((n) => n - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendIn]);
+  const reload = () => api.get(`/public/mandate/${token}`).then((r) => setD(r.data));
+  async function sendOtp() {
+    setOtpErr('');
+    setOtpBusy(true);
+    try {
+      const { data } = await api.post(`/public/mandate/${token}/otp`, {}, { silent: true } as any);
+      setOtpSent(true);
+      setResendIn(data.resendIn);
+      setOtpMsg(`驗證碼已傳送到 ${data.phone}，10 分鐘內有效。`);
+    } catch (e: any) {
+      setOtpErr(e.response?.data?.error ?? '寄送失敗，請稍後再試');
+    } finally {
+      setOtpBusy(false);
+    }
+  }
+  async function verifyOtp() {
+    setOtpErr('');
+    if (!/^\d{6}$/.test(code.trim())) return setOtpErr('請輸入 6 位數驗證碼');
+    setOtpBusy(true);
+    try {
+      await api.post(`/public/mandate/${token}/otp/verify`, { code: code.trim() }, { silent: true } as any);
+      await reload();
+    } catch (e: any) {
+      setOtpErr(e.response?.data?.error ?? '驗證失敗，請再試一次');
+    } finally {
+      setOtpBusy(false);
+    }
+  }
 
   useEffect(() => {
-    api.get(`/public/mandate/${token}`).then((r) => { setD(r.data); setName(r.data.terms.ownerName ?? ''); })
+    api.get(`/public/mandate/${token}`).then((r) => { setD(r.data); setName(r.data.terms.ownerName ?? ''); setResendIn(r.data.otpResendIn ?? 0); })
       .catch((e) => setErr(e.response?.data?.error ?? '無法開啟這份委託書'));
   }, [token]);
 
   // 簽名板（手指、觸控筆、滑鼠都可以）
   useEffect(() => {
     const c = canvas.current;
-    if (!c || d?.status !== 'PENDING') return;
+    if (!c || d?.status !== 'PENDING' || (d?.requireOtp && !d?.otpVerified)) return;
     const ratio = window.devicePixelRatio || 1;
     const fit = () => {
       const w = c.clientWidth, h = c.clientHeight;
@@ -67,7 +108,7 @@ export default function SignMandate() {
       c.removeEventListener('pointercancel', up);
       window.removeEventListener('resize', fit);
     };
-  }, [d?.status]);
+  }, [d?.status, d?.otpVerified]);
 
   function clear() {
     const c = canvas.current!;
@@ -80,14 +121,16 @@ export default function SignMandate() {
     if (!name.trim()) return setFormErr('請填寫您的姓名');
     if (!drawn) return setFormErr('請在簽名框內簽名');
     if (!agreed) return setFormErr('請勾選「我已閱讀並同意以上條款」');
+    if (early && !waive) return setFormErr('尚未滿三日審閱期：請勾選自願提前簽署，或於審閱期滿後再簽署');
     setBusy(true);
     try {
-      await api.post(`/public/mandate/${token}`, { signerName: name.trim(), idNo: idNo.trim(), agreed, signature: canvas.current!.toDataURL('image/png') });
+      await api.post(`/public/mandate/${token}`, { signerName: name.trim(), idNo: idNo.trim(), agreed, reviewWaived: waive, signature: canvas.current!.toDataURL('image/png') }, { silent: true } as any);
       const r = await api.get(`/public/mandate/${token}`);
       setD(r.data);
       window.scrollTo(0, 0);
     } catch (e: any) {
       setFormErr(e.response?.data?.error ?? '送出失敗，請稍後再試');
+      if (e.response?.data?.needOtp) reload();
     } finally {
       setBusy(false);
     }
@@ -96,6 +139,8 @@ export default function SignMandate() {
   if (err) return <Shell><div className="text-center py-16"><div className="text-gray-700 font-semibold mb-1">無法開啟</div><div className="text-sm text-gray-500">{err}</div></div></Shell>;
   if (!d) return <Shell><div className="text-center py-16 text-gray-400 text-sm">載入中...</div></Shell>;
   const t = d.terms;
+  const early = d.reviewUntil ? new Date(d.reviewUntil).getTime() > Date.now() : true;
+  const ymdhm = (v: string) => new Date(v).toLocaleString('zh-TW', { hour12: false, year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
   if (d.status === 'SIGNED') {
     return (
@@ -106,6 +151,7 @@ export default function SignMandate() {
           <div className="text-sm text-gray-500 mt-1">{d.signerName}・{new Date(d.signedAt).toLocaleString('zh-TW', { hour12: false })}</div>
           <p className="text-sm text-gray-500 mt-4">感謝您的委託！承辦業務 {t.agentName} 會再與您聯繫。</p>
           <a href={`/api/public/mandate/${token}/pdf`} className="btn-primary inline-flex items-center gap-1.5 mt-5 text-sm"><Download className="w-4 h-4" />下載委託書副本（PDF）</a>
+          {d.pdfHash && <p className="text-[11px] text-gray-400 mt-4 break-all">文件指紋（SHA-256）：{d.pdfHash}<br />可用來確認您手上的副本與公司存檔一致、未被修改。</p>}
         </div>
       </Shell>
     );
@@ -135,7 +181,34 @@ export default function SignMandate() {
         ))}
       </div>
 
+      <div className="text-xs text-gray-500 bg-gray-50 rounded-xl p-3 mb-4 space-y-1">
+        <div><span className="font-semibold text-gray-600">審閱期：</span>您於 {d.firstViewedAt ? ymdhm(d.firstViewedAt) : '今天'} 開啟本委託書，依規定享有三日審閱期（至 {d.reviewUntil ? ymdhm(d.reviewUntil) : '三日後'}）。您可以先仔細閱讀、詢問家人或專業人士，不必急著簽署。</div>
+        <div><span className="font-semibold text-gray-600">個人資料告知：</span>{t.storeName} 蒐集您的姓名、電話、身分證字號（選填）、簽名及簽署紀錄（時間、IP、裝置），僅用於本委託契約的成立、履行與舉證，依個人資料保護法妥善保存；您可依法向本公司請求查詢、閱覽或製給複本。</div>
+      </div>
+
+      {d.requireOtp && !d.otpVerified ? (
+        <div className="border-t border-gray-100 pt-4 space-y-3">
+          <div className="flex items-center gap-2 text-gray-800 font-semibold"><ShieldCheck className="w-5 h-5 text-brand" />第一步：簡訊驗證身分</div>
+          <p className="text-sm text-gray-600">為確認是委託人本人簽署，我們會傳 6 位數驗證碼到您的手機 <span className="font-semibold">{d.otpPhone}</span>。若號碼不是您的，請不要繼續，並聯絡承辦業務 {t.agentName}。</p>
+          {!otpSent ? (
+            <button onClick={sendOtp} disabled={otpBusy || resendIn > 0 || d.otpSendsLeft <= 0} className="btn-primary w-full py-3 disabled:opacity-60">
+              {otpBusy ? '寄送中…' : resendIn > 0 ? `請稍候 ${resendIn} 秒` : '寄送驗證碼'}
+            </button>
+          ) : (
+            <>
+              {otpMsg && <p className="text-sm text-green-700">{otpMsg}</p>}
+              <input className="input text-center text-xl tracking-[0.5em]" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                inputMode="numeric" autoComplete="one-time-code" placeholder="______" maxLength={6} />
+              <button onClick={verifyOtp} disabled={otpBusy} className="btn-primary w-full py-3 disabled:opacity-60">{otpBusy ? '驗證中…' : '驗證'}</button>
+              <button onClick={sendOtp} disabled={otpBusy || resendIn > 0} className="text-sm text-brand w-full disabled:text-gray-400">{resendIn > 0 ? `沒收到？${resendIn} 秒後可重寄` : '沒收到？重新寄送'}</button>
+            </>
+          )}
+          {otpErr && <div className="text-sm text-red-500">{otpErr}</div>}
+          <p className="text-xs text-gray-400">請勿將驗證碼告訴任何人，包含業務人員。</p>
+        </div>
+      ) : (
       <div className="border-t border-gray-100 pt-4 space-y-3">
+        {d.requireOtp && <div className="text-sm text-green-700 flex items-center gap-1"><ShieldCheck className="w-4 h-4" />已完成簡訊驗證（{d.otpPhone}），請於 30 分鐘內完成簽署</div>}
         <label className="block">
           <span className="text-xs text-gray-500">委託人姓名</span>
           <input className="input mt-1" value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
@@ -155,10 +228,17 @@ export default function SignMandate() {
           <input type="checkbox" className="mt-1" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} />
           <span>我已閱讀並同意以上條款，並同意以電子方式簽署本委託書。</span>
         </label>
+        {early && (
+          <label className="flex items-start gap-2 text-sm text-gray-700">
+            <input type="checkbox" className="mt-1" checked={waive} onChange={(e) => setWaive(e.target.checked)} />
+            <span>本人已充分審閱本委託書內容，自願於三日審閱期滿前簽署。</span>
+          </label>
+        )}
         {formErr && <div className="text-sm text-red-500">{formErr}</div>}
         <button onClick={submit} disabled={busy} className="btn-primary w-full py-3 disabled:opacity-60">{busy ? '送出中…' : '確認簽署'}</button>
-        <p className="text-xs text-gray-400 text-center">簽署後會產生 PDF 委託書，您可以下載副本留存。連結有效期限至 {new Date(d.expiresAt).toLocaleDateString('zh-TW')}。</p>
+        <p className="text-xs text-gray-400 text-center">簽署後會產生 PDF 委託書（含簽署紀錄與防竄改指紋），您可以下載副本留存。連結有效期限至 {new Date(d.expiresAt).toLocaleDateString('zh-TW')}。</p>
       </div>
+      )}
     </Shell>
   );
 }
